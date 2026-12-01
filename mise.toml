@@ -1,0 +1,10 @@
+[tools]
+cue = "0.18.0"
+
+[tasks.gen]
+description = "Vet the CUE and regenerate .github/workflows/*.yml"
+run = "bash scripts/cue-gen.sh gen"
+
+[tasks.check]
+description = "Vet the CUE, regenerate the workflows and fail when they differ from the committed files"
+run = "bash scripts/cue-gen.sh check"
