@@ -1,16 +1,18 @@
 // Package steps holds reusable GitHub Actions step fragments for pyrlyn projects.
+// Every fragment pins its action to a commit SHA (see #Actions) and sets nothing else,
+// so the generated YAML is just `uses: <action>@<sha>` unless a project adds fields.
 package steps
 
-// Pinned version of jdx/mise-action shared by every project.
-#MiseActionRef: "jdx/mise-action@v5.2.4"
+// Pinned jdx/mise-action shared by every project.
+#MiseActionRef: #Actions.mise.ref
 
-// #MiseInstall installs every tool pinned in the project's mise.toml.
-// Projects may narrow `with` (for example to disable the cache) but keep the action ref.
+// #MiseInstall installs every tool pinned in the project's mise.toml. mise-action installs
+// and caches by default; a project may still set `name` or `with` (for example cache: false).
 #MiseInstall: {
-	name: *"Install tools with mise" | string
-	uses: #MiseActionRef
-	with: {
-		install: *true | bool
-		cache:   *true | bool
+	name?: string
+	uses:  #MiseActionRef
+	with?: #With & {
+		install?: bool
+		cache?:   bool
 	}
 }

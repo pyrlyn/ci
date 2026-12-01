@@ -11,11 +11,19 @@ The central place for CI/CD configuration and tooling shared across pyrlyn proje
 ## Layout
 
 ```
-cue.mod/module.cue   # CUE module github.com/pyrlyn/ci@v0
-steps/mise.cue       # package steps: #MiseInstall, the shared mise setup step
+cue.mod/module.cue      # CUE module github.com/pyrlyn/ci@v0 (published from Git tags)
+steps/actions.cue       # #Pin and #Actions: shared action pins (commit SHA + tag)
+steps/checkout.cue      # #Checkout
+steps/cache.cue         # #Cache
+steps/mise.cue          # #MiseInstall, the shared mise setup step
+workflows/              # this repository's own workflows (a separate CUE module, not published)
+.github/workflows/*.yml # generated from workflows/ with `mise run gen`
+mise.toml               # pins cue; tasks `gen` and `check`
 ```
 
-Planned packages: `matrix` (OS runner tables), `cache` (cargo, Gradle, Konan caches) and `jobs` (common test jobs).
+Every fragment sets only `uses: <action>@<sha>`, so a project gets the same YAML it would write by hand and adds its own `name`, `with` or `env`. Bumping an action is one change in `steps/actions.cue` plus a new release.
+
+Planned packages: `matrix` (OS runner tables) and `jobs` (common test jobs).
 
 ## Using it from a project
 
@@ -31,13 +39,32 @@ deps: "github.com/pyrlyn/ci@v0": v: "v0.1.0"
 ```cue
 import "github.com/pyrlyn/ci/steps"
 
-jobs: test: steps: [steps.#MiseInstall, {run: "mise run test"}]
+jobs: test: steps: [steps.#Checkout, steps.#MiseInstall, {run: "mise run test"}]
 ```
 
-Versions are published as Git tags and as CUE module releases (`cue mod publish v0.1.0`) to an OCI registry selected with `CUE_REGISTRY`. Until the first release, projects can vendor this repository.
+CUE fetches dependencies from an OCI registry, not from GitHub. Releases are published to GHCR by the `Publish CUE module` workflow when a `vX.Y.Z` tag is pushed, so a project resolves the module with:
+
+```sh
+export CUE_REGISTRY='github.com/pyrlyn=ghcr.io/pyrlyn,registry.cue.works'
+```
+
+(for example in the `[env]` table of the project's `mise.toml`). The first time a version is published, make the `github.com/pyrlyn/ci` package on GHCR public so CI can pull it without credentials.
+
+Before a release exists, or to try an unreleased change, a project can point the dependency at a checkout with a module replace in `cue.mod/local-module.cue` (CUE v0.17+):
+
+```cue
+deps: "github.com/pyrlyn/ci@v0": replaceWith: "./.deps/pyrlyn-ci"
+```
+
+## Releasing
+
+1. Merge the change to `main` through a pull request.
+2. Tag the merge commit: `git tag v0.1.1 <sha> && git push origin v0.1.1`.
+3. The `Publish CUE module` workflow runs `cue mod publish` for the tag.
 
 ## Checking changes
 
 ```sh
-mise exec cue -- cue vet ./...
+mise run check   # vet the module and the workflows, fail if the generated YAML is stale
+mise run gen     # regenerate .github/workflows/*.yml after editing workflows/
 ```
