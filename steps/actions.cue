@@ -1,7 +1,11 @@
 package steps
 
 // #Pin is a third-party action pinned to a commit SHA. tag records the release the SHA
-// points at, so a bump changes one place and generated YAML stays reviewable.
+// points at, so a bump changes one place. cue-gen.sh (and consumer generators that use the
+// same helper) write the generated YAML as `uses: <repo>@<sha> # <tag>` so Renovate and
+// reviewers can see the version. The `uses` value itself stays `<repo>@<sha>`: putting the
+// comment in the CUE string would make `cue export --out yaml` quote it, which GitHub
+// Actions would treat as part of the ref.
 #Pin: {
 	repo: string
 	sha:  =~"^[0-9a-f]{40}$"

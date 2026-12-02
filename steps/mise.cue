@@ -1,17 +1,23 @@
 // Package steps holds reusable GitHub Actions step fragments for pyrlyn projects.
-// Every fragment pins its action to a commit SHA (see #Actions) and sets nothing else,
-// so the generated YAML is just `uses: <action>@<sha>` unless a project adds fields.
+// Every fragment pins its action to a commit SHA (see #Actions). Generated YAML is
+// `uses: <action>@<sha> # <tag>` (the comment is added by the generator from #Pin.tag).
 package steps
 
 // Pinned jdx/mise-action shared by every project.
 #MiseActionRef: #Actions.mise.ref
 
+// Newest mise release older than Renovate's 7-day minimumReleaseAge as of 2026-12-02.
+#DefaultMiseVersion: "2026.11.14"
+
 // #MiseInstall installs every tool pinned in the project's mise.toml. mise-action installs
-// and caches by default; a project may still set `name` or `with` (for example cache: false).
+// and caches by default. `with.version` pins the mise binary itself (Renovate's
+// github-actions manager updates this input). A project may still set `name` or other
+// `with` fields (for example cache: false); the default version is kept unless overridden.
 #MiseInstall: {
 	name?: string
 	uses:  #MiseActionRef
-	with?: #With & {
+	with: #With & {
+		version:  *#DefaultMiseVersion | string
 		install?: bool
 		cache?:   bool
 	}
