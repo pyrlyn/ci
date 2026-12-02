@@ -55,7 +55,14 @@ def annotate(text: str, pins: dict) -> str:
                 out_lines.append(f"{m.group(1)}{m.group('repo')} # {tag}{nl}")
                 continue
         out_lines.append(line if line.endswith("\n") or line == body else body + nl)
-    return "".join(out_lines)
+    text = "".join(out_lines)
+    text = re.sub(
+        r'^(\s+version:\s+)2026\.11\.14\s*$',
+        r'\1"2026.11.14"',
+        text,
+        flags=re.M,
+    )
+    return text
 
 
 def main(argv: list[str]) -> int:
