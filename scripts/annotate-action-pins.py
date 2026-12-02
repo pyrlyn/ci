@@ -22,6 +22,10 @@ USES_BARE = re.compile(
     r"""^(\s+-?\s*uses:\s+)(?P<repo>[^'"\s#]+@(?P<sha>[0-9a-f]{40}))(?P<rest>\s*(?:#.*)?)?\s*$"""
 )
 
+USES_QUOTED_BARE = re.compile(
+    r"""^(\s+-?\s*uses:\s+)['"]([^'"\s]+@[0-9a-f]{40})['"]\s*$"""
+)
+
 
 def annotate(text: str, pins: dict) -> str:
     sha_to_tag = {}
@@ -47,6 +51,13 @@ def annotate(text: str, pins: dict) -> str:
         if m:
             out_lines.append(f"{m.group(1)}{m.group(2)} # {m.group(3)}{nl}")
             continue
+        m = USES_QUOTED_BARE.match(body)
+        if m:
+            sha = m.group(2).rsplit("@", 1)[-1]
+            tag = sha_to_tag.get(sha)
+            if tag:
+                out_lines.append(f"{m.group(1)}{m.group(2)} # {tag}{nl}")
+                continue
         m = USES_BARE.match(body)
         if m:
             sha = m.group("sha")
