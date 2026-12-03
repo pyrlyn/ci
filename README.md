@@ -21,7 +21,7 @@ workflows/              # this repository's own workflows (a separate CUE module
 mise.toml               # pins cue; tasks `gen` and `check`
 ```
 
-Every fragment sets only `uses: <action>@<sha>`, so a project gets the same YAML it would write by hand and adds its own `name`, `with` or `env`. Bumping an action is one change in `steps/actions.cue` plus a new release.
+Generated YAML is `uses: <action>@<sha> # <tag>` (the tag comes from `#Pin.tag` in `steps/actions.cue`; the generator adds the comment after `cue export`). `#MiseInstall` pins the mise binary with `with.version` (default `2026.11.14`). A project can still set `name` or other `with` fields. Bumping an action is one change in `steps/actions.cue` plus a new release.
 
 Planned packages: `matrix` (OS runner tables) and `jobs` (common test jobs).
 
