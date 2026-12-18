@@ -7,6 +7,10 @@ set -euo pipefail
 
 readonly root="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-gen}"
+case "$mode" in
+  gen | check) ;;
+  *) echo "usage: $0 [gen|check]" >&2; exit 2 ;;
+esac
 
 (cd "$root" && cue vet -c ./...)
 (cd "$root/workflows" && cue vet -c .)
@@ -24,8 +28,6 @@ for wf in ci publish; do
   python3 "$root/scripts/annotate-action-pins.py" "$pin_file" "$root/.github/workflows/$wf.yml"
 done
 
-case "$mode" in
-  gen) ;;
-  check) git -C "$root" diff --exit-code -- .github/workflows ;;
-  *) echo "usage: $0 [gen|check]" >&2; exit 2 ;;
-esac
+if [ "$mode" = check ]; then
+  git -C "$root" diff --exit-code -- .github/workflows
+fi
