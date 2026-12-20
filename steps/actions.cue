@@ -18,7 +18,7 @@ package steps
 #Actions: {
 	checkout: {repo: "actions/checkout", sha: "3d3c42e5aac5ba805825da76410c181273ba90b1", tag: "v7.0.1"}
 	cache:    {repo: "actions/cache", sha: "55cc8345863c7cc4c66a329aec7e433d2d1c52a9", tag: "v6.1.0"}
-	mise:     {repo: "jdx/mise-action", sha: "3277a0f272901982804abc53abd93520db809be4", tag: "v5.4.0"}
+	mise:     {repo: "jdx/mise-action", sha: "138657d3802327733c2c415677eb495ff96a46ca", tag: "v5.6.0"}
 }
 
 // Inputs of a `uses:` step.
