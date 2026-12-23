@@ -17,6 +17,16 @@ workflows: ci: githubactions.#Workflow & {
 		workflow_dispatch: {}
 	}
 	permissions: contents: "read"
+	jobs: sonar: {
+		if:                "${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]') }}"
+		needs:             ["check"]
+		"runs-on":         "ubuntu-latest"
+		"timeout-minutes": 15
+		steps: [
+			{uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", with: {"persist-credentials": false, "fetch-depth": 0}},
+			{uses: "SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079", env: SONAR_TOKEN: "${{ secrets.SONAR_TOKEN }}"},
+		]
+	}
 	jobs: check: {
 		name:      "Vet CUE and check generated YAML"
 		"runs-on": "ubuntu-latest"
