@@ -131,6 +131,23 @@ class MiseVersionTest(unittest.TestCase):
         src = "      - run: |\n          echo a\n\n          version: 2026.11.14\n      - x: y\n"
         self.assertEqual(annotate(src), src)
 
+    def test_sibling_key_after_list_item_block_scalar_is_rewritten(self) -> None:
+        src = (
+            "      - if: >-\n"
+            "          github.event_name == 'push'\n"
+            f"        uses: jdx/mise-action@{MISE_SHA}\n"
+            "        with:\n"
+            "          version: 2026.11\n"
+        )
+        want = (
+            "      - if: >-\n"
+            "          github.event_name == 'push'\n"
+            f"        uses: jdx/mise-action@{MISE_SHA} # v5.4.0\n"
+            "        with:\n"
+            '          version: "2026.11"\n'
+        )
+        self.assertEqual(annotate(src), want)
+
     def test_scalar_ending_with_pipe_does_not_open_block(self) -> None:
         src = (
             "      - name: ends with pipe |\n"
