@@ -6,11 +6,16 @@ name: CI
   push:
     branches:
       - main
-  pull_request: {}
+  pull_request:
+    types:
+      - opened
+      - reopened
+      - ready_for_review
   workflow_dispatch: {}
 jobs:
   check:
     name: Vet CUE and check generated YAML
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -19,5 +24,15 @@ jobs:
           version: "2026.11.14"
       - name: Vet and check
         run: mise run check
+  manual-result:
+    name: manual result
+    needs:
+      - check
+    if: always() && github.event_name == 'workflow_dispatch'
+    permissions:
+      statuses: write
+    uses: ./.github/workflows/ci-report.yml
+    with:
+      needs: ${{ toJSON(needs) }}
 permissions:
   contents: read
