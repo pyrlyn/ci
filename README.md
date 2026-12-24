@@ -23,6 +23,49 @@ mise.toml               # pins cue; tasks `gen` and `check`
 
 Generated YAML is `uses: <action>@<sha> # <tag>` (the tag comes from `#Pin.tag` in `steps/actions.cue`; the generator adds the comment after `cue export`). `#MiseInstall` pins the mise binary with `with.version` (default `2026.11.14`). A project can still set `name` or other `with` fields. Bumping an action is one change in `steps/actions.cue` plus a new release.
 
+## Pull request CI: order and the `run ci` comment
+
+Every pyrlyn repository runs its CI in the same order. Each stage needs all jobs of the one before it, and a failed job cancels the rest of the run:
+
+1. linters and other checks
+2. tests on Linux
+3. macOS, Windows, benchmarks, Sonar and everything else
+
+CI starts by itself once, when a pull request is opened, reopened or marked ready for review. Drafts and later pushes start nothing. To run it again for the last commit, comment `/ci`, `run ci` or `запусти ci` on a line of its own; this needs write access to the repository. Two reusable workflows do this:
+
+- `ci-command.yml` checks the comment and its author, then starts the CI workflow on the pull request's branch. It never runs code from the pull request.
+- `ci-report.yml` copies the result to the commit as the status `run ci / <workflow file>`, because GitHub does not show dispatched runs on a pull request. `required` also reports the checks that a ruleset requires.
+
+A repository adds a caller:
+
+```yaml
+# .github/workflows/ci-command.yml
+name: CI command
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+jobs:
+  command:
+    permissions: {actions: write, contents: read, pull-requests: write, statuses: write}
+    uses: pyrlyn/ci/.github/workflows/ci-command.yml@<sha>
+```
+
+and a last job in its CI workflow, which needs a `workflow_dispatch` trigger:
+
+```yaml
+  manual-result:
+    needs: [lint, linux, desktop]  # every CI job
+    if: always() && github.event_name == 'workflow_dispatch'
+    permissions:
+      statuses: write
+    uses: pyrlyn/ci/.github/workflows/ci-report.yml@<sha>
+    with:
+      needs: ${{ toJSON(needs) }}
+```
+
+GitHub starts comment workflows from the default branch, so the comment works once the caller is merged there. A branch made before that needs the default branch merged into it first. For a pull request from a fork, close and reopen it instead: a dispatched run could read secrets.
+
 Planned packages: `matrix` (OS runner tables) and `jobs` (common test jobs).
 
 ## Using it from a project

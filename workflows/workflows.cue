@@ -13,17 +13,43 @@ workflows: ci: githubactions.#Workflow & {
 	name: "CI"
 	on: {
 		push: branches: ["main"]
-		pull_request:      {}
+		// No `synchronize`: later pushes do not start CI. Comment `/ci` to run it again.
+		pull_request: types: ["opened", "reopened", "ready_for_review"]
 		workflow_dispatch: {}
 	}
 	permissions: contents: "read"
 	jobs: check: {
 		name:      "Vet CUE and check generated YAML"
+		if:        "github.event_name != 'pull_request' || !github.event.pull_request.draft"
 		"runs-on": "ubuntu-latest"
 		steps: [
 			for s in _setUp {s},
 			{name: "Vet and check", run: "mise run check"},
 		]
+	}
+	jobs: "manual-result": {
+		name: "manual result"
+		needs: ["check"]
+		if: "always() && github.event_name == 'workflow_dispatch'"
+		permissions: statuses: "write"
+		uses: "./.github/workflows/ci-report.yml"
+		with: needs: "${{ toJSON(needs) }}"
+	}
+}
+
+// Starts the CI workflow above when someone comments `/ci`, `run ci` or `запусти ci` on a pull request.
+workflows: "ci-comment": githubactions.#Workflow & {
+	name: "CI command"
+	on: issue_comment: types: ["created"]
+	permissions: {}
+	jobs: command: {
+		permissions: {
+			actions:         "write"
+			contents:        "read"
+			"pull-requests": "write"
+			statuses:        "write"
+		}
+		uses: "./.github/workflows/ci-command.yml"
 	}
 }
 
