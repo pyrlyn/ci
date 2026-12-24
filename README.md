@@ -16,7 +16,8 @@ steps/actions.cue       # #Pin and #Actions: shared action pins (commit SHA + ta
 steps/checkout.cue      # #Checkout
 steps/cache.cue         # #Cache
 steps/mise.cue          # #MiseInstall, the shared mise setup step
-workflows/              # this repository's own workflows (a separate CUE module, not published)
+workflows/              # this repository's own workflows and the reusable ones (a separate CUE module, not published)
+.github/actions/stop-run # action that cancels a run from a failed job
 .github/workflows/*.yml # generated from workflows/ with `mise run gen`
 mise.toml               # pins cue; tasks `gen` and `check`
 ```
@@ -31,10 +32,11 @@ Every pyrlyn repository runs its CI in the same order. Each stage needs all jobs
 2. tests on Linux
 3. macOS, Windows, benchmarks, Sonar and everything else
 
-CI starts by itself once, when a pull request is opened, reopened or marked ready for review. Drafts and later pushes start nothing. To run it again for the last commit, comment `/ci`, `run ci` or `запусти ci` on a line of its own; this needs write access to the repository. Two reusable workflows do this:
+CI starts by itself once, when a pull request is opened, reopened or marked ready for review. Drafts and later pushes start nothing. To run it again for the last commit, comment `/ci`, `run ci` or `запусти ci` on a line of its own; this needs write access to the repository. Two reusable workflows and an action do this:
 
 - `ci-command.yml` checks the comment and its author, then starts the CI workflow on the pull request's branch. It never runs code from the pull request.
 - `ci-report.yml` copies the result to the commit as the status `run ci / <workflow file>`, because GitHub does not show dispatched runs on a pull request. `required` also reports the checks that a ruleset requires.
+- `.github/actions/stop-run` cancels the run from a failed job. Add it as the last step of a job that has other jobs running beside it, with `if: failure()` and the job permission `actions: write`. Jobs of later stages are skipped by `needs`, and `fail-fast` stops the rest of a matrix, so neither needs it.
 
 A repository adds a caller:
 
