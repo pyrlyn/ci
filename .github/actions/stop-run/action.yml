@@ -1,5 +1,5 @@
 name: Stop the run
-description: Cancels the rest of the workflow run after a failed job. Use it as the last step with `if: failure()`.
+description: "Cancels the rest of the workflow run after a failed job. Use it as the last step with if: failure()."
 inputs:
   token:
     description: "Token with actions: write"
