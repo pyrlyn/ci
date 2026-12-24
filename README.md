@@ -32,7 +32,7 @@ Every pyrlyn repository runs its CI in the same order. Each stage needs all jobs
 2. tests on Linux
 3. macOS, Windows, benchmarks, Sonar and everything else
 
-CI starts by itself once, when a pull request is opened, reopened or marked ready for review. Drafts and later pushes start nothing. To run it again for the last commit, comment `/ci`, `run ci` or `запусти ci` on a line of its own; this needs write access to the repository. Two reusable workflows and an action do this:
+CI starts by itself once, when a pull request is opened, reopened or marked ready for review. Drafts and later pushes start nothing. To run it again for the last commit, comment `/ci`, `run ci` or `запусти ci` on a line of its own, in any letter case; this needs write access to the repository. Two reusable workflows and an action do this:
 
 - `ci-command.yml` checks the comment and its author, then starts the CI workflow on the pull request's branch. It never runs code from the pull request.
 - `ci-report.yml` copies the result to the commit as the status `run ci / <workflow file>`, because GitHub does not show dispatched runs on a pull request. `required` also reports the checks that a ruleset requires.
