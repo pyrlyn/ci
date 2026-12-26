@@ -43,22 +43,36 @@ jobs:
               -f state="$2" -f description="$3" -f target_url="$RUN_URL"
           }
 
-          # A job that was skipped on purpose is fine; after a failure, "skipped" means "not tested".
-          bad=$(jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")' <<<"$NEEDS")
-          overall=success
-          [ -z "$bad" ] || overall=failure
+          # Only known successful or intentionally skipped jobs are acceptable.
+          # Require at least one successful job, and fail closed on missing or unknown results.
+          overall=failure
+          description="Invalid or empty job results"
+          valid=false
+          if jq -es 'length == 1 and (.[0] | type == "object" and length > 0 and all(to_entries[]; (.key | length > 0) and (.value | type == "object" and (.result | type == "string"))))' <<<"$NEEDS" >/dev/null 2>&1; then
+            valid=true
+            bad=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key] | join(", ")' <<<"$NEEDS")
+            if [ -n "$bad" ]; then
+              description="Unsuccessful jobs: ${bad:0:100}"
+            elif jq -e 'any(.[]; .result == "success")' <<<"$NEEDS" >/dev/null; then
+              overall=success
+              description="All executed jobs passed"
+            else
+              description="No jobs passed"
+            fi
+          fi
 
           file=${WORKFLOW_REF%%@*}
           file=${file##*/}
-          description="All jobs passed"
-          [ -z "$bad" ] || description="Failed or cancelled: ${bad:0:100}"
           status "run ci / $file" "$overall" "$description"
 
           while IFS= read -r line; do
             [ -n "$line" ] || continue
             check=${line%=*}
             job=${line##*=}
-            result=$(jq -r --arg job "$job" '.[$job].result // "missing"' <<<"$NEEDS")
+            result=missing
+            if [ "$valid" = true ]; then
+              result=$(jq -r --arg job "$job" '.[$job].result // "missing"' <<<"$NEEDS")
+            fi
             state=failure
             if [ "$result" = success ] || { [ "$result" = skipped ] && [ "$overall" = success ]; }; then
               state=success
