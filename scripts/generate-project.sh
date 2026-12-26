@@ -21,7 +21,7 @@ readonly out_dir="$root/.github/workflows"
 
 # Use the cue that this repository pins, so every project generates the same YAML.
 cue_version="$(sed -n 's/^cue = "\(.*\)"$/\1/p' "$shared/mise.toml")"
-if ! cue version 2>/dev/null | grep -qx "cue version v$cue_version"; then
+if [[ "$(cue version 2>/dev/null || true)" != "cue version v$cue_version"* ]]; then
   command -v mise >/dev/null || { echo "install cue $cue_version or mise" >&2; exit 1; }
   mise install -q "cue@$cue_version"
   cue_home="$(mise where "cue@$cue_version")"

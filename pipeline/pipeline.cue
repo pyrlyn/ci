@@ -76,7 +76,7 @@ import (
 #ManualResult: {
 	name:  string | *"manual result"
 	needs: [string, ...string]
-	if:    "always() && github.event_name == 'workflow_dispatch'"
+	if:    string | *"always() && github.event_name == 'workflow_dispatch'"
 	permissions: statuses: "write"
 	uses: #Uses.report
 	with: {
