@@ -33,7 +33,8 @@ USES_QUOTED_BARE = re.compile(
 BLOCK_SCALAR = re.compile(
     r"""^(\s*)(?:-\s+)?(?:[^\s#][^:]*:\s*|:\s*)[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$"""
 )
-LIST_ITEM = re.compile(r"""^(\s*)-(\s|$)""")
+# Leading indentation and list item dashes before a mapping key (`      - run: |`).
+KEY_PREFIX = re.compile(r"""^\s*(?:-\s+)*""")
 
 # An unquoted dotted mise version, e.g. 2026.11 or 2026.11.14. cue export leaves one-dot
 # versions such as 2026.11 unquoted too, and YAML 1.1 parsers read those as floats.
@@ -73,9 +74,9 @@ class _Blocks:
                 return True
             self.indent = None
         if BLOCK_SCALAR.match(body):
-            item = LIST_ITEM.match(body)
-            # A block opened by a list item (`- run: |`) owns every line indented past the dash.
-            self.indent = len(item.group(1)) if item else _indent(body)
+            # The content is indented past the key, also when the key follows a list item dash
+            # (`- run: |`): a sibling key of that item (`  shell: bash`) ends the block.
+            self.indent = KEY_PREFIX.match(body).end()
         return False
 
 
