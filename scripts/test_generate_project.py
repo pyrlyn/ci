@@ -58,12 +58,13 @@ workflows: ci: {
 				"runs-on": "ubuntu-latest"
 				steps: [shared.#Checkout, {uses: pins.own.ref}]
 			}
+			generated: pipeline.#Generated & {#stopRun: true}
 			linux: {
 				needs:     "lint"
 				"runs-on": "ubuntu-latest"
 				steps: [{run: "true"}]
 			}
-			"manual-result": pipeline.#ManualResult & {needs: ["lint", "linux"]}
+			"manual-result": pipeline.#ManualResult & {needs: ["lint", "generated", "linux"]}
 		}
 	}).out
 }
@@ -111,7 +112,8 @@ class GenerateProjectTest(unittest.TestCase):
         text = workflow.read_text()
         self.assertIn("actions/checkout@", text)
         self.assertIn("example/action@0123456789abcdef0123456789abcdef01234567 # v1.2.3", text)
-        self.assertTrue((self.root / ".github/workflows/ci-command.yml").exists())
+        command = (self.root / ".github/workflows/ci-command.yml").read_text()
+        self.assertIn("  # jactionlint ignore=dangerous-triggers\n  issue_comment:\n", command)
 
         workflow.write_text(text.replace("name: CI", "name: Edited"))
         self.assertEqual(self.generate("check").returncode, 1)
@@ -127,9 +129,11 @@ class GenerateProjectTest(unittest.TestCase):
     def test_public_repository_keeps_its_jobs_as_they_are(self) -> None:
         self.write()
         jobs = self.jobs()
-        self.assertEqual(list(jobs), ["lint", "linux", "manual-result"])
+        self.assertEqual(list(jobs), ["lint", "generated", "linux", "manual-result"])
         self.assertEqual(jobs["linux"]["needs"], "lint")
         self.assertNotIn("if", jobs["linux"])
+        self.assertEqual(jobs["generated"]["permissions"]["actions"], "write")
+        self.assertEqual(jobs["generated"]["steps"][-1]["if"], "failure()")
 
     def test_private_repository_runs_nothing_without_a_runner(self) -> None:
         self.write(private=True)

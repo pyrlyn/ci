@@ -122,16 +122,21 @@ import (
 	jobs: _jobs.out
 }
 
-// #Generated is the job that fails when a workflow file differs from the repository's CUE.
+// #Generated is the job that fails when a workflow file differs from the repository's CUE. It
+// belongs to the first stage, with the linters. Set #stopRun when other jobs run beside it.
 #Generated: {
+	#stopRun: bool | *false
+
 	name:              string | *"Workflows match their CUE source"
-	if?:               string
+	if:                string | *#NotDraft
 	"runs-on":         string | *"ubuntu-latest"
 	"timeout-minutes": int | *5
+	if #stopRun {permissions: #StopPermissions}
 	steps: [
 		shared.#Checkout & {with: "persist-credentials": false},
 		shared.#MiseInstall & {with: install: false},
 		{name: "Check the generated workflows", run: "bash ci/cue/gen.sh check"},
+		if #stopRun {#StopRun},
 	]
 }
 

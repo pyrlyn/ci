@@ -58,6 +58,10 @@ while IFS= read -r name; do
     cue export . -e "workflows[\"$name\"]" --out yaml
   } > "$new"
   python3 "$shared/scripts/annotate-action-pins.py" "$tmp/pins.json" "$new"
+  if [ "$name" = ci-command ]; then
+    # The shared workflow checks the author's access and never runs code of the pull request.
+    sed -i.bak 's/^  issue_comment:$/  # jactionlint ignore=dangerous-triggers\n&/' "$new"
+  fi
   if [ "$mode" = gen ]; then
     cp "$new" "$out_dir/$name.yml"
   elif ! diff -uN --label "committed $name.yml" --label "generated $name.yml" "$out_dir/$name.yml" "$new"; then

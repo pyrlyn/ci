@@ -41,7 +41,7 @@ Path: [`pipeline/`](../pipeline). CUE package `pipeline` in the same module.
 | `#StopRun`, `#StopPermissions` | Last step of a job that has others beside it, and the permissions it needs. |
 | `#ManualResult` | Last job: copies the result of a manual run to the commit. |
 | `#CommandWorkflow` | The whole `ci-command.yml`. |
-| `#Generated` | Job that fails when the YAML differs from the CUE. |
+| `#Generated` | First-stage job that fails when the YAML differs from the CUE. `#stopRun: true` adds the stop-run step. |
 | `#Jobs` | Job map of a workflow; adds the [[Architecture#Billing skip]] with `#private: true`. |
 
 ## workflows
