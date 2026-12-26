@@ -20,18 +20,11 @@ what projects import. It has no dependencies.
 | `#Checkout` | `steps/checkout.cue` | Checkout step. Optional `name` and `with` (for example `repository`, `ref`, `path`). |
 | `#Cache` | `steps/cache.cue` | Cache step. `with.path` and `with.key` are required, `with."restore-keys"` is optional. |
 | `#MiseActionRef` | `steps/mise.cue` | The `ref` of the `mise` pin. |
-| `#DefaultMiseVersion` | `steps/mise.cue` | Default version of the mise binary, `2026.11.14`. |
+| `#DefaultMiseVersion` | `steps/mise.cue` | Default version of the mise binary. |
 | `#MiseInstall` | `steps/mise.cue` | Installs the tools pinned in the project's `mise.toml`. `with.version` defaults to `#DefaultMiseVersion`; `with.install` and `with.cache` are optional bools. |
 
-Current pins in `#Actions`:
-
-| Key | Action | Tag |
-| --- | --- | --- |
-| `checkout` | `actions/checkout` | `v7.0.1` |
-| `cache` | `actions/cache` | `v6.1.0` |
-| `mise` | `jdx/mise-action` | `v5.4.0` |
-
-The commit SHAs are in [`steps/actions.cue`](../steps/actions.cue).
+`#Actions` pins `actions/checkout`, `actions/cache` and `jdx/mise-action`. The commit SHAs and tags
+are in [`steps/actions.cue`](../steps/actions.cue).
 
 ## workflows
 
@@ -40,13 +33,31 @@ Path: [`workflows/`](../workflows). CUE package `workflows` in its own module,
 `cue.dev/x/githubactions` for the `#Workflow` schema and on the `steps` package through a local
 replace (see [[Architecture#Two CUE modules]]).
 
-[`workflows/workflows.cue`](../workflows/workflows.cue) defines two workflows. Both start with
-the same two steps, `steps.#Checkout` and `steps.#MiseInstall`.
+[`workflows/workflows.cue`](../workflows/workflows.cue) defines the workflows that this repository
+runs:
 
-| Field | Workflow | Triggers | Permissions | Job |
-| --- | --- | --- | --- | --- |
-| `workflows.ci` | `CI` | push to `main`, `pull_request`, `workflow_dispatch` | `contents: read` | `check`: `mise run check` |
-| `workflows.publish` | `Publish CUE module` | push of a tag matching `v*.*.*` | `contents: read`, `packages: write` | `publish`: `mise run check`, log in to GHCR, `cue mod publish` |
+| Field | Workflow | Triggers | Jobs |
+| --- | --- | --- | --- |
+| `workflows.ci` | `CI` | push to `main`, pull request opened, reopened or ready for review, `workflow_dispatch` | `check`: `mise run check`; `manual-result`: reports a dispatched run |
+| `workflows."ci-comment"` | `CI command` | `issue_comment` | `command`: calls `ci-command.yml` |
+| `workflows.publish` | `Publish CUE module` | push of a tag matching `v*.*.*` | `publish`: `mise run check`, log in to GHCR, `cue mod publish` |
+
+`check` and `publish` start with the same two steps, `steps.#Checkout` and `steps.#MiseInstall`.
+
+[`workflows/shared.cue`](../workflows/shared.cue) defines the reusable workflows that other
+repositories call (see [[Architecture#Shared pull request CI]]):
+
+| Field | Inputs | Purpose |
+| --- | --- | --- |
+| `workflows."ci-command"` | `workflows`, `runner` | Starts the named CI workflows for the last commit of a pull request after a comment. |
+| `workflows."ci-report"` | `needs`, `required`, `runner` | Copies the result of a dispatched run to the commit. |
+
+## stop-run
+
+Path: [`.github/actions/stop-run`](../.github/actions/stop-run). A composite action, written by
+hand, that cancels the workflow run. It is the last step of a job, with `if: failure()`, and the
+job needs `actions: write`. With a read-only token, as on a pull request from a fork, it only
+warns.
 
 ## scripts
 
@@ -60,15 +71,12 @@ Path: [`scripts/`](../scripts).
   generated YAML file in place. Arguments: the pins JSON file and the workflow file. For every
   `uses: <repo>@<sha>` line whose SHA is in the pin map it appends ` # <tag>`; a quoted
   `'<repo>@<sha> # <tag>'` value is unquoted into a real comment; a line that already has a
-  comment is left alone. It also puts the mise version back in double quotes on `version:`
-  lines.
-
-> [!warning]
-> The version re-quoting in `annotate-action-pins.py` matches the literal `2026.11.14`. When
-> `#DefaultMiseVersion` changes, that pattern has to change with it.
+  comment is left alone. It also puts any unquoted dotted version on a `version:` line in double
+  quotes. Lines inside block scalars, such as `run: |` scripts, are never changed.
+- [`scripts/test_annotate_action_pins.py`](../scripts/test_annotate_action_pins.py): its unit
+  tests; see [[Build#Tasks]].
 
 ## Generated files
 
-`.github/workflows/ci.yml` and `.github/workflows/publish.yml` are output. They carry a
-"generated, do not edit" header; change `workflows/workflows.cue` and run `mise run gen`
-instead. See [[Build]].
+Every file in [`.github/workflows/`](../.github/workflows) is output. They carry a "generated, do
+not edit" header; change the CUE in `workflows/` and run `mise run gen` instead. See [[Build]].

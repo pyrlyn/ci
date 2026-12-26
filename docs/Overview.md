@@ -10,7 +10,9 @@ tags:
 `pyrlyn/ci` holds CI configuration that pyrlyn projects share. It is a
 [CUE](https://cuelang.org) module, `github.com/pyrlyn/ci@v0`, whose `steps` package defines
 reusable GitHub Actions step fragments. A project imports the package into its own CUE workflow
-definitions and generates its workflow YAML with `cue export`.
+definitions and generates its workflow YAML with `cue export`. The repository also holds the
+reusable workflows and the action behind the shared pull request CI, see
+[[Architecture#Shared pull request CI]].
 
 The README names [rtok](https://github.com/pyrlyn/rtok), [kwa](https://github.com/pyrlyn/kwa),
 [zbmk](https://github.com/pyrlyn/zbmk) and [zrust](https://github.com/pyrlyn/zrust) as the
@@ -35,7 +37,8 @@ These come from the README and are enforced by the code where noted.
 | --- | --- |
 | `steps` package: `#Checkout`, `#Cache`, `#MiseInstall`, action pins | Present. |
 | Generator and stale-YAML check (`mise run gen`, `mise run check`) | Present. |
-| This repository's own `CI` and `Publish CUE module` workflows | Present, generated from `workflows/`. |
+| This repository's own workflows | Present, generated from `workflows/`. |
+| Reusable `ci-command` and `ci-report` workflows, `stop-run` action | Present; other repositories call them by commit SHA. |
 | Published release on GHCR | The publish workflow exists. The repository has no version tag yet. |
 | `matrix` (OS runner tables) and `jobs` (common test jobs) packages | Planned, per the README. |
 

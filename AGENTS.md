@@ -13,9 +13,10 @@ edited by hand and `mise run check` fails when it is stale.
 | Path | Role |
 | --- | --- |
 | `steps/` | Published package: action pins and step fragments. |
-| `workflows/` | This repository's workflows, a separate unpublished CUE module. |
+| `workflows/` | This repository's workflows and the reusable ones, a separate unpublished CUE module. |
 | `scripts/` | Generator and the helper that adds tag comments to pinned actions. |
 | `.github/workflows/` | Generated YAML. |
+| `.github/actions/stop-run/` | Composite action that cancels a run from a failed job. |
 
 ## Documentation
 

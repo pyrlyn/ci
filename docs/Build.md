@@ -13,8 +13,8 @@ tags:
 
 | Tool | Version | Source |
 | --- | --- | --- |
-| mise | at least `2026.11.14` | `min_version` in `mise.toml` |
-| CUE | `0.18.0` | `[tools]` in `mise.toml`; both modules declare language version `v0.18.0` |
+| mise | at least `min_version` | [`mise.toml`](../mise.toml) |
+| CUE | pinned under `[tools]` | [`mise.toml`](../mise.toml); both `cue.mod/module.cue` files declare the language version |
 
 The generator script also calls `bash`, `python3` and `git`, which `mise.toml` does not pin.
 
@@ -28,8 +28,12 @@ mise run gen     # regenerate .github/workflows/*.yml after editing workflows/
 Both tasks run [`scripts/cue-gen.sh`](../scripts/cue-gen.sh), with the argument `check` or
 `gen`. What the script does is described in [[Architecture#Generation]].
 
-There are no unit tests. The check is `cue vet` on both modules plus the comparison of the
-regenerated YAML with the committed files.
+The check is `cue vet` on both modules plus the comparison of the regenerated YAML with the
+committed files. The YAML post-processing has unit tests, which CI does not run:
+
+```sh
+python3 -m unittest discover -s scripts
+```
 
 > [!note]
 > `mise run check` rewrites the files under `.github/workflows/` before it compares them. After
@@ -40,16 +44,20 @@ regenerated YAML with the committed files.
 - **A shared step or an action pin:** edit the files under `steps/`, then run `mise run gen`.
   This repository's workflows use the working tree of `steps`, so a pin change usually changes
   the generated YAML too.
-- **This repository's workflows:** edit `workflows/workflows.cue`, then run `mise run gen` and
-  commit the YAML together with the CUE. Do not edit the YAML by hand.
-- **The default mise version:** `#DefaultMiseVersion` in `steps/mise.cue`; see the warning in
-  [[Modules#scripts]].
+- **This repository's workflows:** edit `workflows/workflows.cue`, or `workflows/shared.cue` for
+  the reusable ones, then run `mise run gen` and commit the YAML together with the CUE. Do not
+  edit the YAML by hand.
+- **The default mise version:** `#DefaultMiseVersion` in `steps/mise.cue`, then `mise run gen`.
 
 ## What CI runs
 
-The `CI` workflow runs on pushes to `main`, on pull requests and on manual dispatch. Its single
-job checks out the repository, installs the pinned tools with `jdx/mise-action` and runs
-`mise run check`.
+The `CI` workflow runs on pushes to `main`, on manual dispatch, and once per pull request, when it
+is opened, reopened or marked ready for review. Drafts and later pushes start nothing; comment
+`/ci` or `run ci` on the pull request to run it for the last commit.
+
+- `Vet CUE and check generated YAML` checks out the repository, installs the pinned tools with
+  `jdx/mise-action` and runs `mise run check`.
+- `manual result` runs only after a manual dispatch and copies its outcome to the commit.
 
 ## Releasing
 

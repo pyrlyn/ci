@@ -38,8 +38,8 @@ All definitions are listed in [[Modules#steps]]. In short:
 
 - `steps.#Checkout`: checks out the current repository. Set `with` to check out another one.
 - `steps.#MiseInstall`: installs the tools from the project's `mise.toml`. `with.version` pins
-  the mise binary and defaults to `2026.11.14`. A project can set `name`, `with.install`,
-  `with.cache` or another version.
+  the mise binary and defaults to `#DefaultMiseVersion`. A project can set `name`,
+  `with.install`, `with.cache` or another version.
 - `steps.#Cache`: caches a path. `with.path` and `with.key` must be set by the project.
 - `steps.#Actions.<name>.ref`: the pinned `<repo>@<sha>` of a shared action, for a step that the
   package does not wrap.
