@@ -132,6 +132,10 @@ import (
 	"runs-on":         string | *"ubuntu-latest"
 	"timeout-minutes": int | *5
 	if #stopRun {permissions: #StopPermissions}
+
+	// The job needs only cue. Without this a repository's `min_version` above the shared mise
+	// version would stop it.
+	env: MISE_NO_CONFIG: "1"
 	steps: [
 		shared.#Checkout & {with: "persist-credentials": false},
 		shared.#MiseInstall & {with: install: false},

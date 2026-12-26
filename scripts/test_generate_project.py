@@ -134,6 +134,8 @@ class GenerateProjectTest(unittest.TestCase):
         self.assertNotIn("if", jobs["linux"])
         self.assertEqual(jobs["generated"]["permissions"]["actions"], "write")
         self.assertEqual(jobs["generated"]["steps"][-1]["if"], "failure()")
+        # A repository may require a newer mise than the shared one; the check must still run.
+        self.assertEqual(jobs["generated"]["env"]["MISE_NO_CONFIG"], "1")
 
     def test_private_repository_runs_nothing_without_a_runner(self) -> None:
         self.write(private=True)
