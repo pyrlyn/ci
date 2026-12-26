@@ -29,8 +29,7 @@ Both tasks run [`scripts/cue-gen.sh`](../scripts/cue-gen.sh), with the argument 
 `gen`. What the script does is described in [[Architecture#Generation]].
 
 The check is `cue vet` on both modules plus the comparison of the regenerated YAML with the
-committed files. The YAML post-processing and the generator's argument check have
-unit tests, which CI does not run:
+committed files, followed by the unit tests. To run only the tests:
 
 ```sh
 python3 -m unittest discover -s scripts
@@ -45,6 +44,9 @@ python3 -m unittest discover -s scripts
 - **A shared step or an action pin:** edit the files under `steps/`, then run `mise run gen`.
   This repository's workflows use the working tree of `steps`, so a pin change usually changes
   the generated YAML too.
+- **A pipeline rule:** edit `pipeline/pipeline.cue`, run `mise run check`, and roll it out as in
+  [[Usage#Change a rule for every project]]. A change to a reusable workflow or to `stop-run` also
+  needs `#Revision` moved to its merge commit, in a second pull request.
 - **This repository's workflows:** edit `workflows/workflows.cue`, or `workflows/shared.cue` for
   the reusable ones, then run `mise run gen` and commit the YAML together with the CUE. Do not
   edit the YAML by hand.

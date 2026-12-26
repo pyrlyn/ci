@@ -4,6 +4,7 @@ package workflows
 
 import (
 	"cue.dev/x/githubactions"
+	"github.com/pyrlyn/ci/pipeline"
 	"github.com/pyrlyn/ci/steps"
 )
 
@@ -14,13 +15,13 @@ workflows: ci: githubactions.#Workflow & {
 	on: {
 		push: branches: ["main"]
 		// No `synchronize`: later pushes do not start CI. Comment `/ci` to run it again.
-		pull_request: types: ["opened", "reopened", "ready_for_review"]
+		pull_request: types: pipeline.#PullRequestTypes
 		workflow_dispatch: {}
 	}
 	permissions: contents: "read"
 	jobs: check: {
 		name:      "Vet CUE and check generated YAML"
-		if:        "github.event_name != 'pull_request' || !github.event.pull_request.draft"
+		if:        pipeline.#NotDraft
 		"runs-on": "ubuntu-latest"
 		steps: [
 			for s in _setUp {s},
@@ -28,9 +29,9 @@ workflows: ci: githubactions.#Workflow & {
 		]
 	}
 	jobs: "manual-result": {
-		name: "manual result"
+		name:  "manual result"
 		needs: ["check"]
-		if: "always() && github.event_name == 'workflow_dispatch'"
+		if:    "always() && github.event_name == 'workflow_dispatch'"
 		permissions: statuses: "write"
 		uses: "./.github/workflows/ci-report.yml"
 		with: needs: "${{ toJSON(needs) }}"

@@ -1,4 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["local>pyrlyn/.github:renovate-config"]
+  "extends": ["local>pyrlyn/.github:renovate-config"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Shared action pins; the github-actions manager bumps the generated YAML in the same pull request",
+      "managerFilePatterns": ["/^steps/actions\\.cue$/"],
+      "matchStrings": [
+        "repo:\\s*\"(?<depName>[^/\"]+/[^/\"]+)(?:/[^\"]+)?\",\\s*sha:\\s*\"(?<currentDigest>[0-9a-f]{40})\",\\s*tag:\\s*\"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-tags"
+    }
+  ]
 }

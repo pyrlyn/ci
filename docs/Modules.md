@@ -10,12 +10,12 @@ tags:
 ## steps
 
 Path: [`steps/`](../steps). CUE package `steps` in the module `github.com/pyrlyn/ci@v0`. This is
-what projects import. It has no dependencies.
+imported by projects and by `pipeline`. It imports nothing.
 
 | Definition | File | Purpose |
 | --- | --- | --- |
 | `#Pin` | `steps/actions.cue` | An action pinned to a commit SHA: `repo`, `sha` (40 hex characters), `tag`, and `ref` = `<repo>@<sha>`. |
-| `#Actions` | `steps/actions.cue` | The shared pins: `checkout`, `cache`, `mise`. |
+| `#Actions` | `steps/actions.cue` | The shared pins, by short name (`checkout`, `mise`, `uploadArtifact`, `setupGradle` and others). |
 | `#With` | `steps/actions.cue` | Inputs of a `uses:` step: string keys with string, number or bool values. |
 | `#Checkout` | `steps/checkout.cue` | Checkout step. Optional `name` and `with` (for example `repository`, `ref`, `path`). |
 | `#Cache` | `steps/cache.cue` | Cache step. `with.path` and `with.key` are required, `with."restore-keys"` is optional. |
@@ -23,8 +23,26 @@ what projects import. It has no dependencies.
 | `#DefaultMiseVersion` | `steps/mise.cue` | Default version of the mise binary. |
 | `#MiseInstall` | `steps/mise.cue` | Installs the tools pinned in the project's `mise.toml`. `with.version` defaults to `#DefaultMiseVersion`; `with.install` and `with.cache` are optional bools. |
 
-`#Actions` pins `actions/checkout`, `actions/cache` and `jdx/mise-action`. The commit SHAs and tags
-are in [`steps/actions.cue`](../steps/actions.cue).
+An action that more than one repository uses belongs in `#Actions`; the commit SHAs and tags are in
+[`steps/actions.cue`](../steps/actions.cue). An action of one repository goes into `pins` of that
+repository.
+
+## pipeline
+
+Path: [`pipeline/`](../pipeline). CUE package `pipeline` in the same module.
+
+| Definition | Purpose |
+| --- | --- |
+| `#Project` | Shape of a project's `ci/cue` package: `workflows` (checked against the schema) and `pins`. |
+| `#Revision`, `#Uses` | The commit of this repository whose reusable workflows and action are called, and their full references. |
+| `#PullRequestTypes` | Events that start CI on a pull request: opened, reopened, ready for review. |
+| `#NotDraft` | Condition that skips drafts. |
+| `#Concurrency` | One group for a pull request and the manual runs of its branch. `#push` picks what a push does. |
+| `#StopRun`, `#StopPermissions` | Last step of a job that has others beside it, and the permissions it needs. |
+| `#ManualResult` | Last job: copies the result of a manual run to the commit. |
+| `#CommandWorkflow` | The whole `ci-command.yml`. |
+| `#Generated` | First-stage job that fails when the YAML differs from the CUE. `#stopRun: true` adds the stop-run step. |
+| `#Jobs` | Job map of a workflow; adds the [[Architecture#Billing skip]] with `#private: true`. |
 
 ## workflows
 
@@ -67,6 +85,10 @@ Path: [`scripts/`](../scripts).
   `check`; any other argument prints the usage line and exits with status 2. The steps are listed
   in [[Architecture#Generation]]. It expects `cue`, `python3` and `git` on the path and is meant
   to be run through mise so that the pinned `cue` is used.
+- [`scripts/generate-project.sh`](../scripts/generate-project.sh): the generator for projects,
+  started by their `ci/cue/gen.sh` ([`templates/gen.sh`](../templates/gen.sh)). Arguments: `gen` or
+  `check`, and the project's `ci/cue` directory. It uses the `cue` version pinned here and installs
+  it with mise when another one is on the path.
 - [`scripts/annotate-action-pins.py`](../scripts/annotate-action-pins.py): rewrites one
   generated YAML file in place. Arguments: the pins JSON file and the workflow file. For every
   `uses: <repo>@<sha>` line whose SHA is in the pin map it appends ` # <tag>`; a quoted
@@ -75,7 +97,8 @@ Path: [`scripts/`](../scripts).
   quotes. Lines inside block scalars, such as `run: |` scripts, are never changed.
 - [`scripts/test_annotate_action_pins.py`](../scripts/test_annotate_action_pins.py): its unit
   tests, and [`scripts/test_cue_gen.py`](../scripts/test_cue_gen.py), the test of the generator's
-  argument check; see [[Build#Tasks]].
+  argument check, and [`scripts/test_generate_project.py`](../scripts/test_generate_project.py), which
+  generates a small project and checks the `pipeline` package; see [[Build#Tasks]].
 
 ## Generated files
 

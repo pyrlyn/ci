@@ -1,0 +1,7 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "For repositories whose workflows are generated from ci/cue: action pins come from pyrlyn/ci, so Renovate must not edit the generated YAML",
+  "github-actions": {
+    "enabled": false
+  }
+}

@@ -18,7 +18,10 @@ steps/actions.cue       # #Pin and #Actions: shared action pins (commit SHA + ta
 steps/checkout.cue      # #Checkout
 steps/cache.cue         # #Cache
 steps/mise.cue          # #MiseInstall, the shared mise setup step
+pipeline/pipeline.cue   # triggers, concurrency, manual result, `/ci` command, billing skip
 workflows/              # this repository's own workflows and the reusable ones (a separate CUE module, not published)
+templates/gen.sh        # generator entry point that a project copies to ci/cue/gen.sh
+renovate-cue.json       # Renovate preset for projects with generated workflows
 .github/actions/stop-run # action that cancels a run from a failed job
 .github/workflows/*.yml # generated from workflows/ with `mise run gen`
 mise.toml               # pins cue; tasks `gen` and `check`
@@ -40,7 +43,7 @@ CI starts by itself once, when a pull request is opened, reopened or marked read
 - `ci-report.yml` copies the result to the commit as the status `run ci / <workflow file>`, because GitHub does not show dispatched runs on a pull request. `required` also reports the checks that a ruleset requires.
 - `.github/actions/stop-run` cancels the run from a failed job. Add it as the last step of a job that has other jobs running beside it, with `if: failure()` and the job permission `actions: write`. Jobs of later stages are skipped by `needs`, and `fail-fast` stops the rest of a matrix, so neither needs it.
 
-A repository adds a caller:
+The `pipeline` package writes both callers: `#CommandWorkflow` is the whole `ci-command.yml` and `#ManualResult` is the last job of a CI workflow. The YAML they produce is:
 
 ```yaml
 # .github/workflows/ci-command.yml
@@ -70,38 +73,66 @@ and a last job in its CI workflow, which needs a `workflow_dispatch` trigger:
 
 GitHub starts comment workflows from the default branch, so the comment works once the caller is merged there. A branch made before that needs the default branch merged into it first. For a pull request from a fork, close and reopen it instead: a dispatched run could read secrets.
 
+## When GitHub refuses to start runners
+
+GitHub starts no jobs in a private repository when a payment failed or the spending limit is reached. It marks each of them as failed without running a step, so nothing inside the job can react. With `#private: true`, `pipeline.#Jobs` adds one small `runner` job that all others need:
+
+- GitHub gives a runner: the job passes and CI runs as usual.
+- GitHub refuses: only the `runner` job is red, every other job is skipped, and the run itself does not fail. The name of the red job says that CI did not run.
+
+Do not set it in a repository with required checks: GitHub counts a skipped check as passed, so untested code could be merged. Public repositories do not need it, because standard runners are free there.
+
 Planned packages: `matrix` (OS runner tables) and `jobs` (common test jobs).
 
 ## Using it from a project
 
-Add the module as a dependency of the project's CUE module and import the package:
+A project keeps its workflows in `ci/cue` and generates `.github/workflows/*.yml` from them:
 
-```cue
-// ci/cue/cue.mod/module.cue
-module: "github.com/pyrlyn/rtok/ci@v0"
-language: version: "v0.18.0"
-deps: "github.com/pyrlyn/ci@v0": v: "v0.1.0"
+```
+ci/cue/ci.cue            # the project's jobs
+ci/cue/cue.mod/*.cue     # the CUE module and its dependencies
+ci/cue/revision          # commit of pyrlyn/ci in use
+ci/cue/gen.sh            # copy of templates/gen.sh
 ```
 
 ```cue
-import "github.com/pyrlyn/ci/steps"
+package ci
 
-jobs: test: steps: [steps.#Checkout, steps.#MiseInstall, {run: "mise run test"}]
+import (
+	"github.com/pyrlyn/ci/pipeline"
+	shared "github.com/pyrlyn/ci/steps"
+)
+
+pipeline.#Project
+
+workflows: "ci-command": pipeline.#CommandWorkflow
+
+workflows: ci: {
+	name: "CI"
+	on: {
+		pull_request: types: pipeline.#PullRequestTypes
+		workflow_dispatch: {}
+	}
+	permissions: contents: "read"
+	concurrency: pipeline.#Concurrency
+	jobs: (pipeline.#Jobs & {in: {
+		test: {
+			if:        pipeline.#NotDraft
+			"runs-on": "ubuntu-latest"
+			steps: [shared.#Checkout, shared.#MiseInstall, {run: "mise run test"}]
+		}
+		"manual-result": pipeline.#ManualResult & {needs: ["test"]}
+	}}).out
+}
 ```
-
-CUE fetches dependencies from an OCI registry, not from GitHub. Releases are published to GHCR by the `Publish CUE module` workflow when a `vX.Y.Z` tag is pushed, so a project resolves the module with:
 
 ```sh
-export CUE_REGISTRY='github.com/pyrlyn=ghcr.io/pyrlyn,registry.cue.works'
+bash ci/cue/gen.sh          # write .github/workflows/*.yml
+bash ci/cue/gen.sh check    # fail when they differ from the CUE
+bash ci/cue/gen.sh update   # take the newest pyrlyn/ci, then write them
 ```
 
-(for example in the `[env]` table of the project's `mise.toml`). The first time a version is published, make the `github.com/pyrlyn/ci` package on GHCR public so CI can pull it without credentials.
-
-Before a release exists, or to try an unreleased change, a project can point the dependency at a checkout with a module replace in `cue.mod/local-module.cue` (CUE v0.17+):
-
-```cue
-deps: "github.com/pyrlyn/ci@v0": replaceWith: "./.deps/pyrlyn-ci"
-```
+The full setup is in [docs/Usage.md](docs/Usage.md). A release is not needed: `gen.sh` uses a checkout of this repository at `revision`. Once a version is published to GHCR, a project can depend on it instead, with `CUE_REGISTRY='github.com/pyrlyn=ghcr.io/pyrlyn,registry.cue.works'`. The first time a version is published, make the `github.com/pyrlyn/ci` package on GHCR public so CI can pull it without credentials.
 
 ## Releasing
 
