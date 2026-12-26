@@ -29,7 +29,8 @@ Both tasks run [`scripts/cue-gen.sh`](../scripts/cue-gen.sh), with the argument 
 `gen`. What the script does is described in [[Architecture#Generation]].
 
 The check is `cue vet` on both modules plus the comparison of the regenerated YAML with the
-committed files. The YAML post-processing has unit tests, which CI does not run:
+committed files. The YAML post-processing and the generator's argument check have
+unit tests, which CI does not run:
 
 ```sh
 python3 -m unittest discover -s scripts

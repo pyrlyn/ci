@@ -74,7 +74,8 @@ Path: [`scripts/`](../scripts).
   comment is left alone. It also puts any unquoted dotted version on a `version:` line in double
   quotes. Lines inside block scalars, such as `run: |` scripts, are never changed.
 - [`scripts/test_annotate_action_pins.py`](../scripts/test_annotate_action_pins.py): its unit
-  tests; see [[Build#Tasks]].
+  tests, and [`scripts/test_cue_gen.py`](../scripts/test_cue_gen.py), the test of the generator's
+  argument check; see [[Build#Tasks]].
 
 ## Generated files
 
