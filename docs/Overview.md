@@ -9,8 +9,9 @@ tags:
 
 `pyrlyn/ci` holds CI configuration that pyrlyn projects share. It is a
 [CUE](https://cuelang.org) module, `github.com/pyrlyn/ci@v0`, whose `steps` package defines
-reusable GitHub Actions step fragments. A project imports the package into its own CUE workflow
-definitions and generates its workflow YAML with `cue export`. The repository also holds the
+reusable GitHub Actions step fragments and whose `pipeline` package defines the rules every CI
+workflow follows. A project imports them into its own CUE workflow definitions and generates its
+workflow YAML with `cue export`. The repository also holds the
 reusable workflows and the action behind the shared pull request CI, see
 [[Architecture#Shared pull request CI]].
 
@@ -36,6 +37,8 @@ These come from the README and are enforced by the code where noted.
 | Part | State |
 | --- | --- |
 | `steps` package: `#Checkout`, `#Cache`, `#MiseInstall`, action pins | Present. |
+| `pipeline` package: triggers, concurrency, manual result, `/ci` command, billing skip | Present. |
+| Generator for projects (`templates/gen.sh`, `scripts/generate-project.sh`) | Present. |
 | Generator and stale-YAML check (`mise run gen`, `mise run check`) | Present. |
 | This repository's own workflows | Present, generated from `workflows/`. |
 | Reusable `ci-command` and `ci-report` workflows, `stop-run` action | Present; other repositories call them by commit SHA. |
