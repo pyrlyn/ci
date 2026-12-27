@@ -28,3 +28,7 @@ Map of the documentation for `pyrlyn/ci`, the shared CI configuration of pyrlyn 
 - [README](../README.md): principles, layout and the short usage guide.
 - [AGENTS.md](../AGENTS.md): rules for working in this repository.
 - [mise.toml](../mise.toml): pinned tools and tasks.
+
+## Review notes
+
+- [[2026-12-27-review-notes]]: findings of the Dec 27 review that are not bugs
