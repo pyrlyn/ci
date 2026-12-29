@@ -146,3 +146,17 @@ The full setup is in [docs/Usage.md](docs/Usage.md). A release is not needed: `g
 mise run check   # vet the module and the workflows, fail if the generated YAML is stale
 mise run gen     # regenerate .github/workflows/*.yml after editing workflows/
 ```
+
+## Project websites
+
+.github/workflows/website.yml is a reusable workflow for the static sites in website/. A project calls it from its own .github/workflows/website.yml and pins this repository by commit SHA, the same way the other reusable workflows are pinned. There is no release tag yet, so do not use @main.
+
+The caller decides when the workflow runs. Use push to the default branch, pull_request, and workflow_dispatch, and limit push and pull_request to website/**, docs/**, README.md, and .github/workflows/website.yml. The generator reads the root README.md for the home-page summary, so a README change should rebuild the site.
+
+The generator version is not chosen by the workflow. It comes from website/site.json, which must name an exact tag of pyrlyn/site-generator, currently v1.0.0.
+
+On a pull request the workflow builds the site and checks generated pages and local links. It does not deploy GitHub Pages. If the pull request comes from the same repository and the organization secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are available, it uploads website/dist to the shared Cloudflare Pages project pyrlyn-previews with branch <repo>-pr-<number> and comments the preview URL on the pull request. Fork pull requests skip that upload. If the secrets are missing, the preview step is skipped and the build check still runs.
+
+On a push to the default branch, or on workflow_dispatch, the workflow deploys the built site to GitHub Pages. That deploy happens only after the change is on the default branch. Cloudflare Pages is only for pull request previews.
+
+The caller must pass secrets: inherit and grant contents: read, pages: write, id-token: write, and pull-requests: write.

@@ -99,3 +99,7 @@ export CUE_REGISTRY='github.com/pyrlyn=ghcr.io/pyrlyn,registry.cue.works'
 
 > [!note]
 > This repository has no version tag yet, so nothing has been published from it.
+
+## Project websites
+
+See the project websites section in the repository README. Call .github/workflows/website.yml by commit SHA, and pin the generator in website/site.json.
