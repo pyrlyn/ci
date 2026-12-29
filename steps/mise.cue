@@ -6,8 +6,8 @@ package steps
 // Pinned jdx/mise-action shared by every project.
 #MiseActionRef: #Actions.mise.ref
 
-// Newest mise release older than Renovate's 7-day minimumReleaseAge as of 2026-12-02.
-#DefaultMiseVersion: "2026.11.14"
+// Default mise binary installed by mise-action. Keep it at or above the highest min_version in caller mise.toml files.
+#DefaultMiseVersion: "2026.12.15"
 
 // #MiseInstall installs every tool pinned in the project's mise.toml. mise-action installs
 // and caches by default. `with.version` pins the mise binary itself (Renovate's
