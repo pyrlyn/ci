@@ -114,7 +114,8 @@ workflows: website: githubactions.#Workflow & {
 					  exit 0
 					fi
 					branch="${REPO_NAME}-pr-${PR_NUMBER}"
-					npx --yes wrangler@4 pages deploy website/dist --project-name=pyrlyn-previews --branch="$branch" | tee /tmp/wrangler-pages.log
+					npm install --no-audit --no-fund --ignore-scripts --prefix /tmp/wrangler wrangler@4.177.0
+					/tmp/wrangler/node_modules/.bin/wrangler pages deploy website/dist --project-name=pyrlyn-previews --branch="$branch" | tee /tmp/wrangler-pages.log
 					url=$(grep -Eo 'https://[a-zA-Z0-9.-]+\\.pages\\.dev' /tmp/wrangler-pages.log | tail -n 1 || true)
 					if [ -z "$url" ]; then
 					  echo "No pages.dev URL in wrangler output" >&2
