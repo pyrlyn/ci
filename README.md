@@ -160,3 +160,15 @@ On a pull request the workflow builds the site and checks generated pages and lo
 On a push to the default branch, or on workflow_dispatch, the workflow deploys the built site to GitHub Pages. That deploy happens only after the change is on the default branch. Cloudflare Pages is only for pull request previews.
 
 The caller must pass secrets: inherit and grant contents: read, pages: write, id-token: write, and pull-requests: write.
+
+## GitHub Pages deployment reliability
+
+The separate reusable `website.yml` workflow uses a different artifact name on
+each run attempt and checks that the exact uploaded artifact is visible in the
+current run before deploying. Callers updating to this revision must grant
+`actions: read` in the caller's website job, in addition to its existing
+permissions; the reusable workflow cannot increase the caller's permissions.
+The eight bounded read checks fail closed on wrong identity, duplicate result or
+permanent API error. A short grace period after visibility allows the Pages
+deployment service to catch up; it cannot guarantee cross-service propagation.
+Do not blindly retry the whole deployment on a failure.
