@@ -23,6 +23,7 @@ Map of the documentation for `pyrlyn/ci`, the shared CI configuration of pyrlyn 
 
 - [[Build]]: toolchain, the `gen` and `check` tasks, what CI runs and how a release is cut.
 - [[cloudflare-static]]: portable static assets, manual preview and production deployment.
+- [[website-preview]]: opt-in public website pull request previews.
 
 ## Root files
 

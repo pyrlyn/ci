@@ -1,0 +1,16 @@
+{
+  // Deployment requires explicit owner review and real account/zone configuration.
+  "name": "pyrlyn-preview-broker",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-30",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {"name": "PREVIEW_LEDGER", "class_name": "PreviewLedger"}
+    ]
+  },
+  "migrations": [
+    {"tag": "v1", "new_sqlite_classes": ["PreviewLedger"]}
+  ]
+}
