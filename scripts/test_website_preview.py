@@ -120,19 +120,26 @@ class PreviewTest(unittest.TestCase):
     def test_exact_artifact_identity(self) -> None:
         fixture = {"id": 123, "name": "pages-preview-" + "b"*40 + "-1",
                    "expired": False, "size_in_bytes": 10,
-                   "workflow_run": {"id": 99, "head_sha": "c"*40}}
+                   "workflow_run": {"id": 99, "head_sha": "b"*40,
+                                    "repository_id": 42, "head_repository_id": 42}}
         tools = self.root / "bin"
         tools.mkdir()
         gh = tools / "gh"
         gh.write_text("#!/usr/bin/env python3\nimport os\nprint(os.environ['FIXTURE_ARTIFACT'])\n")
         gh.chmod(0o755)
         self.env.update(PATH=str(tools)+os.pathsep+self.env["PATH"],
-                        HEAD="b"*40, GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="99", GITHUB_SHA="c"*40)
+                        HEAD="b"*40, GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_ID="99", GITHUB_SHA="c"*40,
+                        REPO_ID="42")
         self.env["FIXTURE_ARTIFACT"] = json.dumps({"total_count": 1, "artifacts": [fixture]})
         result = self.step("Verify same-run artifact identity")
         self.assertEqual(result.returncode, 0, result.stderr)
         for key, value in (("id", 124), ("name", "wrong"), ("expired", True), ("size_in_bytes", 0)):
             self.env["FIXTURE_ARTIFACT"] = json.dumps({"total_count": 1, "artifacts": [{**fixture, key: value}]})
+            self.assertNotEqual(self.step("Verify same-run artifact identity").returncode, 0)
+        for key, value in (("id", 100), ("head_sha", "c"*40), ("repository_id", 43),
+                           ("head_repository_id", 43), ("repository_id", None), ("head_repository_id", None)):
+            self.env["FIXTURE_ARTIFACT"] = json.dumps({"total_count": 1, "artifacts": [
+                {**fixture, "workflow_run": {**fixture["workflow_run"], key: value}}]})
             self.assertNotEqual(self.step("Verify same-run artifact identity").returncode, 0)
         self.env["FIXTURE_ARTIFACT"] = json.dumps({"total_count": 2, "artifacts": [fixture, fixture]})
         self.assertNotEqual(self.step("Verify same-run artifact identity").returncode, 0)

@@ -181,11 +181,17 @@ workflows: "website-preview": githubactions.#Workflow & {
 						GH_TOKEN: "${{ github.token }}"
 						ARTIFACT_ID: "${{ needs.build.outputs.artifact_id }}"
 						HEAD: "${{ github.event.pull_request.head.sha }}"
+						REPO_ID: "${{ github.event.repository.id }}"
 					}
 					run: #"""
 						set -euo pipefail
 						python3 - <<'PY'
-						import json, os, subprocess, time
+						import json, os, re, subprocess, time
+						# The PR run/artifact head is the event head, not the synthetic merge GITHUB_SHA.
+						if not re.fullmatch(r"[0-9a-f]{40}", os.environ["HEAD"]) or not all(
+						    re.fullmatch(r"[1-9][0-9]*", os.environ[key])
+						    for key in ("ARTIFACT_ID", "REPO_ID", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")):
+						    raise SystemExit("Invalid preview artifact identity input")
 						name = f"pages-preview-{os.environ['HEAD']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
 						endpoint = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}/artifacts?name={name}&per_page=100"
 						for attempt in range(8):
@@ -198,7 +204,8 @@ workflows: "website-preview": githubactions.#Workflow & {
 						    artifact = result["artifacts"][0]
 						    run = artifact.get("workflow_run", {})
 						    if (str(artifact.get("id")) != os.environ["ARTIFACT_ID"] or artifact.get("name") != name
-						        or str(run.get("id")) != os.environ["GITHUB_RUN_ID"] or run.get("head_sha") != os.environ["GITHUB_SHA"]
+						        or str(run.get("id")) != os.environ["GITHUB_RUN_ID"] or run.get("head_sha") != os.environ["HEAD"]
+						        or str(run.get("repository_id")) != os.environ["REPO_ID"] or str(run.get("head_repository_id")) != os.environ["REPO_ID"]
 						        or artifact.get("expired") is not False or not artifact.get("size_in_bytes", 0) > 0):
 						        raise SystemExit("Unexpected preview artifact identity")
 						    break
