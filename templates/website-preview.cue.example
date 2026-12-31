@@ -1,0 +1,21 @@
+package ci
+
+workflows: "website-preview": {
+	name: "website preview"
+	on: pull_request: types: ["opened", "synchronize", "reopened", "ready_for_review", "closed"]
+	permissions: {}
+	concurrency: {
+		group: "pyrlyn-pages-preview-${{ github.event.repository.id }}-${{ github.event.pull_request.number }}"
+		"cancel-in-progress": false
+	}
+	jobs: preview: {
+		if: "github.event.repository.visibility == 'public' && github.event.pull_request.head.repo.id == github.event.repository.id"
+		permissions: {
+			contents: "read"
+			actions: "read"
+			"pull-requests": "write"
+			"id-token": "write"
+		}
+		uses: "pyrlyn/ci/.github/workflows/website-preview.yml@REVIEWED_FULL_SHA"
+	}
+}

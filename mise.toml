@@ -2,6 +2,7 @@ min_version = "2026.11.14"
 
 [tools]
 cue = "0.18.0"
+node = "24.24.0"
 
 [tasks.gen]
 description = "Vet the CUE and regenerate .github/workflows/*.yml"
@@ -9,4 +10,4 @@ run = "bash scripts/cue-gen.sh gen"
 
 [tasks.check]
 description = "Vet CUE, check generated workflows and run regression tests"
-run = ["bash scripts/cue-gen.sh check", "python3 -B -m unittest discover -s scripts"]
+run = ["bash scripts/cue-gen.sh check", "python3 -B -m unittest discover -s scripts", "node --test preview-broker/lifecycle.test.mjs"]

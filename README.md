@@ -172,3 +172,12 @@ The eight bounded read checks fail closed on wrong identity, duplicate result or
 permanent API error. A short grace period after visibility allows the Pages
 deployment service to catch up; it cannot guarantee cross-service propagation.
 Do not blindly retry the whole deployment on a failure.
+
+## Opt-in public PR previews
+
+The [website preview workflow](docs/website-preview.md) builds exact public
+same-repository PR heads only when website inputs change. A separate OIDC
+broker owns a temporary Pages project and stable custom hostname per PR,
+refreshes its checked static assets on updates, and removes only that project's
+verified DNS/domain/project on close or merge. Persistent Cloudflare tokens
+never reach GitHub callers. Existing production website workflows are unchanged.
