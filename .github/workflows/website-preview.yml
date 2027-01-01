@@ -219,6 +219,7 @@ jobs:
         env:
           HEAD: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
+          REPO_ID: ${{ github.event.repository.id }}
         run: |-
           set -euo pipefail
           cd "$RUNNER_TEMP/pages-preview"
@@ -230,7 +231,11 @@ jobs:
           opener = urllib.request.build_opener(NoRedirect())
           broker = "https://pyrlyn-preview-broker.listepo.workers.dev/v1/preview"
           api = "https://api.cloudflare.com/client/v4/pages/assets"
-          head, pr = os.environ["HEAD"], int(os.environ["PR"])
+          head, pr, repo_id = os.environ["HEAD"], int(os.environ["PR"]), int(os.environ["REPO_ID"])
+          project = f"pyrlyn-pr-r{repo_id}-p{pr}"
+          def valid_hostname(name):
+              return (isinstance(name, str) and len(name.split(".")[0]) <= 63
+                      and re.fullmatch(rf"[a-z0-9][a-z0-9-]*-pr{pr}-r{repo_id}\.preview\.pyrlyn\.dev", name))
           def request(url, token, body=None):
               headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
               data = None
@@ -255,7 +260,7 @@ jobs:
           else:
               token = prepared["uploadToken"]
               print("::add-mask::" + token, flush=True)
-              if not re.fullmatch(r"pyrlyn-pr-r[1-9][0-9]*-p[1-9][0-9]*", prepared["project"]):
+              if prepared["project"] != project or not valid_hostname(prepared.get("hostname")):
                   raise SystemExit("Invalid preview project")
               manifest, files = {}, {}
               for path in sorted(pathlib.Path("site").rglob("*")):
@@ -302,8 +307,8 @@ jobs:
               else:
                   raise SystemExit("Preview deployment or TLS pending; no live link asserted")
           hostname, url = result["hostname"], result["url"]
-          if (result.get("head") != head or not re.fullmatch(r"[a-z0-9-]+\.pyrlyn\.dev", hostname)
-              or not re.fullmatch(r"https://[a-z0-9]+\.pyrlyn-pr-r[0-9]+-p[0-9]+\.pages\.dev", url)):
+          if (result.get("head") != head or hostname != prepared.get("hostname") or not valid_hostname(hostname)
+              or not re.fullmatch(r"https://[a-z0-9]+\." + re.escape(project) + r"\.pages\.dev", url)):
               raise SystemExit("Unexpected verified preview identity")
           alias = "https://" + hostname
           # Only report once the custom HTTPS origin actually serves the expected HTML.

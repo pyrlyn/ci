@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {Lifecycle, identity, manifestEntries} from "./lifecycle.mjs";
+import {Lifecycle, identity, isPreviewHostname, manifestEntries} from "./lifecycle.mjs";
 import {Provider} from "./provider.mjs";
 import {authenticate} from "./worker.mjs";
 import {generateKeyPairSync, sign} from "node:crypto";
@@ -10,7 +10,7 @@ const manifest={"/index.html":"a".repeat(32),"/assets/site.js":"b".repeat(32)};
 const clone=x=>structuredClone(x);
 function fixture(){
   const records=new Map(), projects=new Map(), domains=new Map(), dns=new Map(), deployments=new Map(), operations=[];
-  let pr={number:7,state:"open",head:{sha:context.head,ref:context.branch,repo:{id:42}},
+  let pr={number:7,title:"Resolve search / bug!",state:"open",head:{sha:context.head,ref:context.branch,repo:{id:42}},
     base:{repo:{id:42,private:false,visibility:"public",full_name:"pyrlyn/test"}}};
   let count=0, pending=false, afterDeleteDns=null;
   const store={get:async k=>clone(records.get(k)),put:async(k,v)=>records.set(k,clone(v)),list:async()=>records};
@@ -48,11 +48,34 @@ function fixture(){
 
 test("stable hostname with collision-free repo/PR suffix, sanitized length",()=>{
   const a=identity(42,7,"test","path/A");
-  assert.equal(a.hostname,"path-a-test-pr7-r42.pyrlyn.dev");
+  assert.equal(a.hostname,"path-a-test-pr7-r42.preview.pyrlyn.dev");
   assert.equal(a.project,"pyrlyn-pr-r42-p7");
   assert.notEqual(a.hostname,identity(43,7,"test","path/A").hostname);
   assert.notEqual(a.hostname,identity(42,8,"test","path/A").hostname);
   assert.ok(identity(42,7,"test","a".repeat(200)).hostname.split(".")[0].length<=63);
+});
+test("nested title hostname rejects foreign, first-level and deeper names; truncation retains repo and IDs",()=>{
+  const ids=identity(42,7,"test","a".repeat(200));
+  assert.match(ids.hostname,/-test-pr7-r42\.preview\.pyrlyn\.dev$/);
+  assert.equal(ids.hostname.split(".")[0].length,63);
+  assert.equal(identity(42,7,"test","!!!").hostname,"pr-test-pr7-r42.preview.pyrlyn.dev");
+  assert.throws(()=>identity(42,7,"test",undefined),/title/);
+  assert.equal(isPreviewHostname(ids.hostname,ids.project),true);
+  assert.equal(isPreviewHostname(ids.hostname,"pyrlyn-pr-r43-p7"),false);
+  for(const bad of ["preview.pyrlyn.dev","x-pr7-r42.pyrlyn.dev","x-pr7-r42.preview.pyrlyn.dev.evil",
+    "x.y-pr7-r42.preview.pyrlyn.dev","x-pr7-r42.preview.pyrlyn.dev\n","a".repeat(64)+"-pr7-r42.preview.pyrlyn.dev"])
+    assert.equal(isPreviewHostname(bad),false,bad);
+});
+test("legacy or wrong-id ledger aliases fail closed for lookup, finalize and cleanup",async()=>{
+  for(const bad of ["old-test-pr7-r42.pyrlyn.dev","x-pr7-r43.preview.pyrlyn.dev","x.y-pr7-r42.preview.pyrlyn.dev"]){
+    const f=fixture(),p=await f.lifecycle.prepare(context),r=f.records.get("preview:42:7");
+    r.hostname=bad;f.records.set(r.key,r);
+    await assert.rejects(()=>f.lifecycle.prepare(context),/manual reconciliation/);
+    await assert.rejects(()=>f.lifecycle.finalize(context,{lease:p.lease,manifest}),/manual reconciliation/);
+    f.pr.state="closed";
+    await assert.rejects(()=>f.lifecycle.cleanup(context),/manual reconciliation/);
+    assert.deepEqual(f.operations.map(x=>x[0]),["create-project"]);
+  }
 });
 test("manifest rejects control files, path escape, no index and invalid hash",()=>{
   assert.equal(manifestEntries(manifest).length,2);
@@ -65,8 +88,10 @@ test("manifest rejects control files, path escape, no index and invalid hash",()
 test("create, update same hostname without delete, close exact ownership, replay",async()=>{
   const f=fixture(),first=await f.publish();
   assert.equal(first.status,"active");
+  assert.equal(first.hostname,"resolve-search-bug-test-pr7-r42.preview.pyrlyn.dev");
   assert.deepEqual(f.operations.map(x=>x[0]),["create-project","deploy","create-domain","create-dns"]);
   const newer={...context,head:"c".repeat(40),run:"124"};f.pr.head.sha=newer.head;
+  f.pr.title="Completely changed title";
   const second=await f.publish(newer);
   assert.equal(second.hostname,first.hostname);
   assert.deepEqual(f.operations.map(x=>x[0]),["create-project","deploy","create-domain","create-dns","deploy"]);
@@ -77,6 +102,8 @@ test("create, update same hostname without delete, close exact ownership, replay
   assert.deepEqual(f.operations.slice(-3).map(x=>x[0]),["delete-dns","delete-domain","delete-project"]);
   assert.equal((await f.lifecycle.cleanup(newer)).status,"absent");
   assert.equal(f.projects.size,0);
+  f.pr.state="open"; f.pr.title="Another title again";
+  assert.equal((await f.publish({...newer,run:"126"})).hostname,first.hostname);
 });
 test("open PR cannot cleanup; stale and fork cannot prepare",async()=>{
   const f=fixture();await f.publish();
@@ -87,7 +114,7 @@ test("open PR cannot cleanup; stale and fork cannot prepare",async()=>{
 });
 test("foreign project or preexisting DNS is never adopted",async()=>{
   for(const resource of ["project","dns"]){
-    const f=fixture(),ids=identity(42,7,"test",context.branch);
+    const f=fixture(),ids=identity(42,7,"test",f.pr.title);
     if(resource==="project")f.projects.set(ids.project,{id:"foreign"});
     else f.dns.set("foreign",{id:"foreign",name:ids.hostname});
     await assert.rejects(()=>f.lifecycle.prepare(context),/occupied/);
@@ -141,6 +168,26 @@ test("provider multipart only checked static manifest, technical branch and noin
   assert.equal(init.body.get("manifest"),JSON.stringify(manifest));assert.equal(init.body.get("branch"),"preview");
   assert.match(await init.body.get("_headers").text(),/noindex/);
   assert.throws(()=>p.deleteProject("real-production"));
+});
+test("provider accepts only exact nested CNAME and matching Pages project domain",async()=>{
+  const calls=[];
+  const p=new Provider({CF_ACCOUNT_ID:"a".repeat(32),CF_ZONE_ID:"b".repeat(32),CF_PAGES_TOKEN:"pages-fixture",CF_DNS_TOKEN:"dns-fixture"},
+    async(url,init)=>{calls.push([url,init]);return new Response(JSON.stringify({success:true,result:{id:"fixture"}}));});
+  const name="test-pr7-r42.preview.pyrlyn.dev",project="pyrlyn-pr-r42-p7",target=project+".pages.dev";
+  await p.createDns(name,target,"pyrlyn-preview:fixture");
+  assert.deepEqual(JSON.parse(calls[0][1].body),{type:"CNAME",name,content:target,comment:"pyrlyn-preview:fixture",proxied:true,ttl:1});
+  assert.equal(calls[0][1].headers.Authorization,"Bearer dns-fixture");
+  await p.createDomain(project,name);
+  assert.deepEqual(JSON.parse(calls[1][1].body),{name});
+  assert.equal(calls[1][1].headers.Authorization,"Bearer pages-fixture");
+  for(const bad of ["test-pr7-r42.pyrlyn.dev","preview.pyrlyn.dev","x.y-pr7-r42.preview.pyrlyn.dev","test-pr7-r43.preview.pyrlyn.dev"]){
+    assert.throws(()=>p.createDns(bad,target,"pyrlyn-preview:fixture"));
+    assert.throws(()=>p.createDomain(project,bad));
+    assert.throws(()=>p.deleteDomain(project,bad));
+  }
+  assert.throws(()=>p.dnsByName("production.pyrlyn.dev"));
+  assert.throws(()=>p.createDns(name,"pyrlyn-pr-r43-p7.pages.dev","pyrlyn-preview:fixture"));
+  assert.equal(calls.length,2);
 });
 test("OIDC signature, exact audience, provenance, repository visibility, ref and expiry",async()=>{
   const {privateKey,publicKey}=generateKeyPairSync("rsa",{modulusLength:2048});

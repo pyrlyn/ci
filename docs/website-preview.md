@@ -8,7 +8,7 @@ tags:
 # Public website pull request previews
 
 The opt-in reusable `.github/workflows/website-preview.yml` builds a public
-same-repository PR head and publishes a custom hostname under `pyrlyn.dev`.
+same-repository PR head and publishes a custom hostname under `preview.pyrlyn.dev`.
 Updates retain the same URL. Close or merge removes that PR's temporary
 Pages project, domain and DNS record. The existing production website and
 manual [[cloudflare-static]] Worker workflows remain unchanged.
@@ -17,9 +17,15 @@ manual [[cloudflare-static]] Worker workflows remain unchanged.
 
 The temporary Pages project is named `pyrlyn-pr-r<repo-id>-p<pr-number>`.
 Its technical production branch is `preview`, **not a product's production**.
-A stable hostname combines the sanitized branch and repository slug with
-`-pr<number>-r<repo-id>.pyrlyn.dev` (label at most 63 characters). The original
-hostname is retained in a persistent ledger, including after reopen. A new
+A stable hostname combines the sanitized title from the live GitHub PR and
+repository slug with `-pr<number>-r<repo-id>.preview.pyrlyn.dev` (one DNS label,
+at most 63 characters; numeric suffix retained). The original hostname is
+retained in a persistent ledger even after a title edit or reopen. Old
+first-level preview ledger records require explicit reconciliation; this
+version will not adopt or delete them. The nested CNAME lives in the existing
+`pyrlyn.dev` zone, not an Enterprise-only separately delegated child zone.
+Pages must issue a certificate for the exact nested hostname; do not claim
+HTTPS until the live pilot verifies the TLS connection and expected content. A new
 commit updates the same isolated project's site; it never deletes the good
 deployment before a replacement is ready. The isolated project can be deleted
 on close: Pages does not allow deletion of the latest deployment of a shared

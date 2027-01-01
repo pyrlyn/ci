@@ -159,8 +159,10 @@ class PreviewTest(unittest.TestCase):
         (site / "link").symlink_to(site / "index.html")
         self.assertNotEqual(self.step("Validate static-only assets").returncode, 0)
 
-    def fixture_broker(self, *, wrong_head=False, wrong_html=False, invalid_asset=False):
-        self.env.update(HEAD="b"*40, PR="7",
+    def fixture_broker(self, *, wrong_head=False, wrong_html=False, invalid_asset=False, wrong_alias="", wrong_project=False, wrong_final_alias=""):
+        self.env.update(HEAD="b"*40, PR="7", REPO_ID="42",
+                        FIXTURE_WRONG_ALIAS=wrong_alias, FIXTURE_WRONG_PROJECT=str(int(wrong_project)),
+                        FIXTURE_WRONG_FINAL_ALIAS=wrong_final_alias,
                         ACTIONS_ID_TOKEN_REQUEST_URL="https://fixture-idp.invalid/token?api-version=1",
                         ACTIONS_ID_TOKEN_REQUEST_TOKEN="fixture-request",
                         FIXTURE_WRONG_HEAD=str(int(wrong_head)),
@@ -185,10 +187,10 @@ class Opener:
             assert body['pr']==7 and body['head']=='b'*40
             op=body['operation']
             if op=='prepare':
-                result={'project':'pyrlyn-pr-r42-p7','hostname':'test-pr7-r42.pyrlyn.dev','lease':'fixture-lease','uploadToken':'fixture-upload'}
+                result={'project':('pyrlyn-pr-r43-p7' if os.environ['FIXTURE_WRONG_PROJECT']=='1' else 'pyrlyn-pr-r42-p7'),'hostname':os.environ['FIXTURE_WRONG_ALIAS'] or 'test-pr7-r42.preview.pyrlyn.dev','lease':'fixture-lease','uploadToken':'fixture-upload'}
             elif op=='finalize':
                 assert body['lease']=='fixture-lease' and '/index.html' in body['manifest']
-                result={'status':'active','hostname':'test-pr7-r42.pyrlyn.dev','url':'https://abcd.pyrlyn-pr-r42-p7.pages.dev','head':('c' if os.environ['FIXTURE_WRONG_HEAD']=='1' else 'b')*40}
+                result={'status':'active','hostname':os.environ['FIXTURE_WRONG_FINAL_ALIAS'] or 'test-pr7-r42.preview.pyrlyn.dev','url':'https://abcd.pyrlyn-pr-r42-p7.pages.dev','head':('c' if os.environ['FIXTURE_WRONG_HEAD']=='1' else 'b')*40}
             elif op=='cleanup':
                 result={'status':'deleted'}
             else: raise AssertionError(op)
@@ -202,7 +204,7 @@ class Opener:
             elif url.endswith('/upsert-hashes'):
                 result={'success':True}
             else: raise AssertionError(url)
-        elif url=='https://test-pr7-r42.pyrlyn.dev/':
+        elif url=='https://test-pr7-r42.preview.pyrlyn.dev/':
             response=io.BytesIO(b'wrong' if os.environ['FIXTURE_WRONG_HTML']=='1' else b'fixture')
             response.status=200
             return response
@@ -217,7 +219,7 @@ urllib.request.build_opener=lambda *args:Opener()
         self.fixture_broker()
         result=self.step("Upload and publish via trusted broker")
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("alias=https://test-pr7-r42.pyrlyn.dev",(self.root / "out").read_text())
+        self.assertIn("alias=https://test-pr7-r42.preview.pyrlyn.dev",(self.root / "out").read_text())
         calls=(self.root / "calls").read_text()
         self.assertIn("check-missing",calls)
         self.assertIn("upsert-hashes",calls)
@@ -245,6 +247,21 @@ urllib.request.build_opener=lambda *args:Opener()
     def test_generated_uploader_rejects_wrong_live_bytes(self):
         self.fixture_broker(wrong_html=True)
         self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode,0)
+        self.assertFalse((self.root / "out").exists())
+
+    def test_generated_uploader_rejects_first_level_alias_before_upload(self):
+        self.fixture_broker(wrong_alias="test-pr7-r42.pyrlyn.dev")
+        self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode, 0)
+        self.assertNotIn("/pages/assets", (self.root / "calls").read_text())
+
+    def test_generated_uploader_rejects_wrong_project_before_upload(self):
+        self.fixture_broker(wrong_project=True)
+        self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode, 0)
+        self.assertNotIn("/pages/assets", (self.root / "calls").read_text())
+
+    def test_generated_uploader_rejects_changed_alias_after_finalize(self):
+        self.fixture_broker(wrong_final_alias="different-pr7-r42.preview.pyrlyn.dev")
+        self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode, 0)
         self.assertFalse((self.root / "out").exists())
 
     def test_no_privileged_checkout_or_fork(self) -> None:
