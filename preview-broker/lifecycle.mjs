@@ -21,21 +21,25 @@ export function isPreviewHostname(name, project) {
     (project === undefined || project === `pyrlyn-pr-r${match[3]}-p${match[2]}`));
 }
 
-export function identity(repoId, pr, repo, title) {
+export function identity(repoId, pr, repo, title, issueNumber = null) {
   const ids = resourceIdentity(repoId, pr);
   guard(typeof title === "string" && title.length > 0 && title.length <= 1024 &&
     typeof repo === "string" && /^[a-z0-9._-]+$/i.test(repo), "Invalid repository or PR title");
-  const suffix = `-pr${pr}-r${repoId}`;
+  guard(issueNumber === null || (Number.isSafeInteger(issueNumber) && issueNumber > 0 && issueNumber <= 2147483647 && issueNumber !== pr), "Invalid linked issue");
+  const suffix = `${issueNumber === null ? "" : "-issue" + issueNumber}-pr${pr}-r${repoId}`;
   const budget = 63 - suffix.length;
   const repoLabel = slug(repo, "project").slice(0, Math.min(18, Math.floor(budget / 3))).replace(/-+$/, "");
   const titleLabel = slug(title, "pr").slice(0, budget - repoLabel.length - 1).replace(/-+$/, "");
   const hostname = `${titleLabel}-${repoLabel}${suffix}.preview.pyrlyn.dev`;
   guard(isPreviewHostname(hostname, ids.project), "Invalid hostname");
-  return {...ids, hostname};
+  return {...ids, hostname, issueNumber};
 }
 
 function guardLedger(r, ids) {
-  guard(r.key === ids.key && r.project === ids.project && isPreviewHostname(r.hostname, ids.project),
+  const issue = r.issueNumber ?? null, pr = Number(ids.key.split(":")[2]), repoId = Number(ids.key.split(":")[1]);
+  guard(r.key === ids.key && r.project === ids.project && isPreviewHostname(r.hostname, ids.project) &&
+    (issue === null || (Number.isSafeInteger(issue) && issue > 0 && issue <= 2147483647 && issue !== pr &&
+      r.hostname.endsWith(`-issue${issue}-pr${pr}-r${repoId}.preview.pyrlyn.dev`))),
     "Legacy or invalid preview identity; manual reconciliation required");
 }
 
@@ -115,10 +119,13 @@ export class Lifecycle {
       const existing = await this.store.list({prefix: "preview:"});
       guard([...existing.values()].filter(x => x.state !== "deleted").length < 10, "Preview project cap reached");
       // Never adopt a pre-existing resource, even if its deterministic name matches.
-      const hostname = r?.hostname ?? identity(ctx.repoId, ctx.pr, ctx.repo.split("/")[1], pr.title).hostname;
+      const named = r ? {hostname:r.hostname, issueNumber:r.issueNumber ?? null} :
+        identity(ctx.repoId, ctx.pr, ctx.repo.split("/")[1], pr.title,
+          await this.github.linkedIssue?.(ctx, pr) ?? null);
+      const {hostname, issueNumber} = named;
       guard(!(await this.provider.getProject(ids.project)) && (await this.provider.dnsByName(hostname)).length === 0,
         "Preview name already occupied; manual review required");
-      r = {...ids, hostname, marker: "pyrlyn-preview:" + this.random(), state: "creating"};
+      r = {...ids, hostname, issueNumber, marker: "pyrlyn-preview:" + this.random(), state: "creating"};
       await this.save(r); // ambiguous create is a manual reconciliation, not a retry/adoption
       await this.live(ctx);
       const created = await this.provider.createProject(r.project, PROJECT_BRANCH);

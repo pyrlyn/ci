@@ -19,8 +19,18 @@ The temporary Pages project is named `pyrlyn-pr-r<repo-id>-p<pr-number>`.
 Its technical production branch is `preview`, **not a product's production**.
 A stable hostname combines the sanitized title from the live GitHub PR and
 repository slug with `-pr<number>-r<repo-id>.preview.pyrlyn.dev` (one DNS label,
-at most 63 characters; numeric suffix retained). The original hostname is
-retained in a persistent ledger even after a title edit or reopen. Old
+at most 63 characters; numeric suffix retained). For a linked same-repository
+issue, include the lowest verified issue number before the immutable PR/repo
+suffix, e.g. `fix-login-rtok-issue123-pr456-r789.preview.pyrlyn.dev`; otherwise
+the PR number is the primary number. This is only a display hint, never an
+authorization or ownership key. If the already optional read-only
+`GITHUB_READ_TOKEN` is configured, GraphQL closing issue references include manual
+links. No new GitHub credential is required: without a usable GraphQL response,
+the broker checks up to ten standalone same-repository closing-keyword references
+in the live default-target PR description against public REST issues (not PRs,
+plain mentions, code, or comments). Manual-only links may be unavailable without
+GraphQL, in which case the PR number is used. The original hostname is retained
+in a persistent ledger even after a title/issue link edit or reopen. Old
 first-level preview ledger records require explicit reconciliation; this
 version will not adopt or delete them. The nested CNAME lives in the existing
 `pyrlyn.dev` zone, not an Enterprise-only separately delegated child zone.

@@ -2,6 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {Lifecycle, identity, isPreviewHostname, manifestEntries} from "./lifecycle.mjs";
 import {Provider} from "./provider.mjs";
+import {closingIssueCandidates, resolveLinkedIssue} from "./issue-number.mjs";
 import {authenticate} from "./worker.mjs";
 import {generateKeyPairSync, sign} from "node:crypto";
 
@@ -12,7 +13,7 @@ function fixture(){
   const records=new Map(), projects=new Map(), domains=new Map(), dns=new Map(), deployments=new Map(), operations=[];
   let pr={number:7,title:"Resolve search / bug!",state:"open",head:{sha:context.head,ref:context.branch,repo:{id:42}},
     base:{repo:{id:42,private:false,visibility:"public",full_name:"pyrlyn/test"}}};
-  let count=0, pending=false, afterDeleteDns=null;
+  let count=0, pending=false, afterDeleteDns=null, linkedIssue=null, linkedLookups=0;
   const store={get:async k=>clone(records.get(k)),put:async(k,v)=>records.set(k,clone(v)),list:async()=>records};
   const provider={
     getProject:async n=>clone(projects.get(n)??null),
@@ -38,10 +39,11 @@ function fixture(){
     deleteDomain:async(n,h)=>{operations.push(["delete-domain",n,h]);domains.delete(n+":"+h);projects.get(n).domains=projects.get(n).domains.filter(x=>x!==h);},
     deleteProject:async n=>{operations.push(["delete-project",n]);projects.delete(n);}
   };
-  const github={pr:async()=>clone(pr)};
+  const github={pr:async()=>clone(pr),linkedIssue:async()=>{linkedLookups++;return linkedIssue;}};
   const lifecycle=new Lifecycle(store,provider,github,()=> "fixture-"+(++count));
   const f={lifecycle,records,projects,domains,dns,deployments,operations,provider,pr,store,
-    setPending:v=>pending=v,afterDeleteDns:cb=>afterDeleteDns=cb};
+    setPending:v=>pending=v,afterDeleteDns:cb=>afterDeleteDns=cb,
+    setLinkedIssue:n=>linkedIssue=n,linkedLookups:()=>linkedLookups};
   f.publish=async(ctx=context)=>{const p=await lifecycle.prepare(ctx);return lifecycle.finalize(ctx,{lease:p.lease,manifest});};
   return f;
 }
@@ -76,6 +78,102 @@ test("legacy or wrong-id ledger aliases fail closed for lookup, finalize and cle
     await assert.rejects(()=>f.lifecycle.cleanup(context),/manual reconciliation/);
     assert.deepEqual(f.operations.map(x=>x[0]),["create-project"]);
   }
+});
+test("linked issue displayed at first creation and stable throughout title/issue changes, cleanup and reopen",async()=>{
+  const f=fixture();f.setLinkedIssue(123);
+  const initial=await f.publish();
+  assert.equal(initial.hostname,"resolve-search-bug-test-issue123-pr7-r42.preview.pyrlyn.dev");
+  assert.equal(f.records.get("preview:42:7").issueNumber,123);
+  assert.equal(f.linkedLookups(),1);
+  f.pr.title="New title";f.setLinkedIssue(456);
+  const newer={...context,head:"c".repeat(40),run:"124"};f.pr.head.sha=newer.head;
+  assert.equal((await f.publish(newer)).hostname,initial.hostname);
+  assert.equal(f.linkedLookups(),1);
+  f.pr.state="closed";
+  assert.equal((await f.lifecycle.cleanup(newer)).status,"deleted");
+  assert.deepEqual(f.operations.slice(-3).map(x=>x[0]),["delete-dns","delete-domain","delete-project"]);
+  f.pr.state="open";
+  assert.equal((await f.publish({...newer,run:"125"})).hostname,initial.hostname);
+  assert.equal(f.linkedLookups(),1);
+  const long=identity(42,7,"test","a".repeat(200),123);
+  assert.match(long.hostname,/-test-issue123-pr7-r42\.preview\.pyrlyn\.dev$/);
+  assert.equal(long.hostname.split(".")[0].length,63);
+  assert.notEqual(long.hostname,identity(42,8,"test","a".repeat(200),123).hostname);
+  assert.notEqual(long.hostname,identity(43,7,"test","a".repeat(200),123).hostname);
+  assert.throws(()=>identity(42,7,"test","title",7),/linked issue/);
+});
+test("stored issue number must match alias before any mutation",async()=>{
+  const f=fixture();f.setLinkedIssue(123);const p=await f.lifecycle.prepare(context);
+  const r=f.records.get("preview:42:7");r.issueNumber=456;f.records.set(r.key,r);
+  await assert.rejects(()=>f.lifecycle.finalize(context,{lease:p.lease,manifest}),/manual reconciliation/);
+  f.pr.state="closed";
+  await assert.rejects(()=>f.lifecycle.cleanup(context),/manual reconciliation/);
+  assert.deepEqual(f.operations.map(x=>x[0]),["create-project"]);
+});
+const defaultTarget = body=>({number:7,body,base:{ref:"main",repo:{default_branch:"main"}}});
+const issueReply = n=>({number:n,repository_url:"https://api.github.com/repos/pyrlyn/test",url:"https://api.github.com/repos/pyrlyn/test/issues/"+n});
+const jsonResponse = value=>new Response(JSON.stringify(value));
+test("public closing refs only for default target, exact same repo, standalone and outside code/comments",()=>{
+  const body=[
+    "Fixes #6","Closes: pyrlyn/test#8","Resolves #6","Closed #7","Fixes elsewhere/test#1",
+    "text Fixes #1","Fixes `#2`","    Fixes #3","> Closes #4","Fixes #5 trailing text",
+    "```md","Fixes #9","```","~~~","Resolves #10","~~~",
+    "<!--","Fixes #11","-->","<pre>","Closes #12","</pre>","Fixes #999999999999999999"
+  ].join("\n");
+  assert.deepEqual(closingIssueCandidates(defaultTarget(body),"pyrlyn/test"),[6,8]);
+  assert.deepEqual(closingIssueCandidates({...defaultTarget(body),base:{ref:"other",repo:{default_branch:"main"}}},"pyrlyn/test"),[]);
+  assert.deepEqual(closingIssueCandidates(defaultTarget(Array.from({length:20},(_,i)=>"Fixes #"+(30-i)).join("\n")),"pyrlyn/test"),[11,12,13,14,15,16,17,18,19,20]);
+});
+test("public REST validates existing same-repo issue, not PR; bounded, unavailable and self fallback",async()=>{
+  const calls=[];
+  const fetcher=async(url,init)=>{
+    calls.push([url,init]);
+    const n=Number(url.split("/").pop());
+    if(n===2)return jsonResponse({...issueReply(2),pull_request:{}});
+    if(n===3)return jsonResponse({...issueReply(3),repository_url:"https://api.github.com/repos/foreign/test"});
+    if(n===4)return new Response("",{status:404});
+    if(n===5)return jsonResponse(issueReply(5));
+    return new Response("",{status:503});
+  };
+  assert.equal(await resolveLinkedIssue(context,defaultTarget("Manually linked only"),undefined,fetcher),null);
+  assert.equal(calls.length,0);
+  const body=["Fixes #9","Fixes #7","Fixes #2","Fixes #3","Fixes #4","Fixes #5","Fixes other/test#1","```","Fixes #1","```"].join("\n");
+  assert.equal(await resolveLinkedIssue(context,defaultTarget(body),undefined,fetcher),5);
+  assert.equal(calls.length,5);
+  assert.ok(calls.every(([url,init])=>url.startsWith("https://api.github.com/repos/pyrlyn/test/issues/") && !init.headers.Authorization));
+  calls.length=0;
+  assert.equal(await resolveLinkedIssue(context,defaultTarget("Fixes #2"),undefined,fetcher),null);
+  assert.equal(await resolveLinkedIssue(context,defaultTarget("Fixes #4"),undefined,fetcher),null);
+  calls.length=0;
+  assert.equal(await resolveLinkedIssue(context,defaultTarget(Array.from({length:20},(_,i)=>"Fixes #"+(50+i)).join("\n")),undefined,fetcher),null);
+  assert.equal(calls.length,10);
+  assert.equal(await resolveLinkedIssue({...context,repo:"other/repo"},defaultTarget("Fixes #5"),undefined,fetcher),null);
+});
+test("existing GraphQL read credential gives genuine manual links, excludes foreign/self, authoritative empty wins",async()=>{
+  const calls=[];
+  const node=(number,nameWithOwner="pyrlyn/test",isPrivate=false)=>({__typename:"Issue",number,repository:{nameWithOwner,isPrivate}});
+  const graph=nodes=>({data:{repository:{nameWithOwner:"pyrlyn/test",isPrivate:false,pullRequest:{number:7,
+    closingIssuesReferences:{nodes,pageInfo:{hasNextPage:false}}}}}});
+  let result=graph([node(40),node(11),node(2,"other/test"),node(3,"pyrlyn/test",true),node(7)]);
+  const fetcher=async(url,init)=>{
+    calls.push([url,init]);
+    if(url.endsWith("/graphql"))return jsonResponse(result);
+    return jsonResponse(issueReply(5));
+  };
+  const pr=defaultTarget("Fixes #5");
+  assert.equal(await resolveLinkedIssue(context,pr,"existing-fixture",fetcher),11);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][0],"https://api.github.com/graphql");
+  assert.equal(calls[0][1].headers.Authorization,"Bearer existing-fixture");
+  assert.match(JSON.parse(calls[0][1].body).query,/excludeUserLinked:false/);
+  assert.deepEqual(JSON.parse(calls[0][1].body).variables,{owner:"pyrlyn",name:"test",pr:7});
+  result=graph([]);calls.length=0;
+  assert.equal(await resolveLinkedIssue(context,pr,"existing-fixture",fetcher),null);
+  assert.equal(calls.length,1);
+  result={errors:[{message:"denied"}]};calls.length=0;
+  assert.equal(await resolveLinkedIssue(context,pr,"existing-fixture",fetcher),5);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1][1].headers.Authorization,undefined);
 });
 test("manifest rejects control files, path escape, no index and invalid hash",()=>{
   assert.equal(manifestEntries(manifest).length,2);
