@@ -15,6 +15,8 @@ export function closingIssueCandidates(pr, repo) {
       continue;
     }
     if (comment || line.includes("<!--") || line.includes("-->")) {
+      // Ambiguous mixed HTML/comment or fence transitions cannot establish a reliable display link.
+      if (/<\/?(?:pre|code)(?:\s|>)|`{3,}|~{3,}/i.test(line)) return [];
       comment = line.lastIndexOf("<!--") > line.lastIndexOf("-->") || (comment && !line.includes("-->"));
       continue;
     }

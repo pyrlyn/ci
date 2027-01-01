@@ -121,6 +121,8 @@ test("public closing refs only for default target, exact same repo, standalone a
     "<!--","Fixes #11","-->","<pre>","Closes #12","</pre>","Fixes #999999999999999999"
   ].join("\n");
   assert.deepEqual(closingIssueCandidates(defaultTarget(body),"pyrlyn/test"),[6,8]);
+  assert.deepEqual(closingIssueCandidates(defaultTarget("<!-- hidden --><pre>\nFixes #2\n</pre>\nFixes #6"),"pyrlyn/test"),[]);
+  assert.deepEqual(closingIssueCandidates(defaultTarget("<!-- hidden -->```\nFixes #2\n```"),"pyrlyn/test"),[]);
   assert.deepEqual(closingIssueCandidates({...defaultTarget(body),base:{ref:"other",repo:{default_branch:"main"}}},"pyrlyn/test"),[]);
   assert.deepEqual(closingIssueCandidates(defaultTarget(Array.from({length:20},(_,i)=>"Fixes #"+(30-i)).join("\n")),"pyrlyn/test"),[11,12,13,14,15,16,17,18,19,20]);
 });

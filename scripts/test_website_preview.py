@@ -271,6 +271,122 @@ urllib.request.build_opener=lambda *args:Opener()
         self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode, 0)
         self.assertFalse((self.root / "out").exists())
 
+    def fixture_comment(self, *, alias="https://test-pr7-r42.preview.pyrlyn.dev",
+                        url="https://abcd.pyrlyn-pr-r42-p7.pages.dev", current=None,
+                        later=None, comments=None, api_error=False):
+        pr = {"number": 7, "state": "open",
+              "head": {"sha": "b"*40, "repo": {"id": 42}},
+              "base": {"repo": {"id": 42, "full_name": "pyrlyn/test",
+                                "private": False, "visibility": "public"}}}
+        tools = self.root / "comment-bin"
+        tools.mkdir(exist_ok=True)
+        gh = tools / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import json,os,subprocess,sys
+from pathlib import Path
+args=sys.argv[1:]
+assert args[0]=='api'
+log=Path(os.environ['FIXTURE_COMMENT_CALLS'])
+prior=[json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+with log.open('a') as f: print(json.dumps(args),file=f)
+if args==['api','repos/pyrlyn/test/pulls/7']:
+    if os.environ['FIXTURE_COMMENT_API_ERROR']=='1': sys.exit(3)
+    later=any(x==args for x in prior)
+    print(os.environ['FIXTURE_COMMENT_LATER' if later else 'FIXTURE_COMMENT_CURRENT'])
+elif args[:3]==['api','--paginate','repos/pyrlyn/test/issues/7/comments?per_page=100']:
+    assert args[3]=='--jq'
+    subprocess.run(['jq','-r',args[4]],input=os.environ['FIXTURE_COMMENT_LIST'],text=True,check=True)
+elif args[:3]==['api','--silent','-X']:
+    assert args[3] in ('POST','PATCH')
+    assert args[5]=='-f' and args[6].startswith('body=<!-- pyrlyn-pages-preview -->')
+else:
+    raise AssertionError(args)
+""")
+        gh.chmod(0o755)
+        calls = self.root / "comment-calls"
+        if calls.exists():
+            calls.unlink()
+        self.env.update(PATH=str(tools)+os.pathsep+self.env["PATH"],
+                        HEAD="b"*40, PR="7", REPO_ID="42", ALIAS=alias, URL=url,
+                        GH_TOKEN="fixture-comment-token",
+                        FIXTURE_COMMENT_CALLS=str(calls),
+                        FIXTURE_COMMENT_CURRENT=json.dumps(current if current is not None else pr),
+                        FIXTURE_COMMENT_LATER=json.dumps(later if later is not None else pr),
+                        FIXTURE_COMMENT_LIST=json.dumps(comments or []),
+                        FIXTURE_COMMENT_API_ERROR=str(int(api_error)))
+        return pr
+
+    def comment_calls(self):
+        path = self.root / "comment-calls"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_generated_comment_posts_exact_nested_preview(self):
+        self.fixture_comment()
+        result=self.step("Update preview link")
+        self.assertEqual(result.returncode,0,result.stderr)
+        calls=self.comment_calls()
+        self.assertEqual(sum(c==["api","repos/pyrlyn/test/pulls/7"] for c in calls),2)
+        writes=[c for c in calls if c[:3]==["api","--silent","-X"]]
+        self.assertEqual(len(writes),1)
+        self.assertEqual(writes[0][3:6],["POST","repos/pyrlyn/test/issues/7/comments","-f"])
+        self.assertIn("https://test-pr7-r42.preview.pyrlyn.dev",writes[0][6])
+        self.assertIn("https://abcd.pyrlyn-pr-r42-p7.pages.dev",writes[0][6])
+        self.assertIn("b"*40,writes[0][6])
+
+    def test_generated_comment_patches_only_bot_marker_with_linked_issue_alias(self):
+        self.fixture_comment(alias="https://fix-test-issue123-pr7-r42.preview.pyrlyn.dev",comments=[
+            {"id":1,"user":{"login":"other"},"body":"<!-- pyrlyn-pages-preview -->\nforeign"},
+            {"id":2,"user":{"login":"github-actions[bot]"},"body":"unrelated"},
+            {"id":3,"user":{"login":"github-actions[bot]"},"body":"<!-- pyrlyn-pages-preview -->\nold"},
+        ])
+        result=self.step("Update preview link")
+        self.assertEqual(result.returncode,0,result.stderr)
+        writes=[c for c in self.comment_calls() if c[:3]==["api","--silent","-X"]]
+        self.assertEqual(len(writes),1)
+        self.assertEqual(writes[0][3:6],["PATCH","repos/pyrlyn/test/issues/comments/3","-f"])
+        self.assertIn("https://fix-test-issue123-pr7-r42.preview.pyrlyn.dev",writes[0][6])
+
+    def test_generated_comment_rejects_foreign_legacy_and_wrong_identity_urls(self):
+        good="https://test-pr7-r42.preview.pyrlyn.dev"
+        immutable="https://abcd.pyrlyn-pr-r42-p7.pages.dev"
+        for alias,url in [
+            ("https://test-pr7-r42.pyrlyn.dev",immutable),
+            ("https://preview.pyrlyn.dev",immutable),
+            ("https://a.test-pr7-r42.preview.pyrlyn.dev",immutable),
+            ("https://test-pr7-r43.preview.pyrlyn.dev",immutable),
+            ("https://test-pr8-r42.preview.pyrlyn.dev",immutable),
+            ("https://"+"x"*64+"-pr7-r42.preview.pyrlyn.dev",immutable),
+            (good+"/path",immutable), (good+".evil",immutable), ("http"+good[5:],immutable),
+            (good,"https://abcd.pyrlyn-pr-r43-p7.pages.dev"),
+            (good,"https://abcd.pyrlyn-pr-r42-p8.pages.dev"),
+            (good,immutable+"/path"),
+        ]:
+            with self.subTest(alias=alias,url=url):
+                self.fixture_comment(alias=alias,url=url)
+                result=self.step("Update preview link")
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(self.comment_calls(),[])
+
+    def test_generated_comment_never_writes_stale_closed_or_wrong_repo(self):
+        pr=self.fixture_comment()
+        for current,later in [
+            ({**pr,"state":"closed"},pr),
+            ({**pr,"head":{**pr["head"],"sha":"c"*40}},pr),
+            ({**pr,"head":{**pr["head"],"repo":{"id":43}}},pr),
+            ({**pr,"base":{"repo":{**pr["base"]["repo"],"visibility":"private"}}},pr),
+            (pr,{**pr,"head":{**pr["head"],"sha":"c"*40}}),
+        ]:
+            with self.subTest(current=current,later=later):
+                self.fixture_comment(current=current,later=later)
+                result=self.step("Update preview link")
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertFalse(any(c[:3]==["api","--silent","-X"] for c in self.comment_calls()))
+
+    def test_generated_comment_api_failure_does_not_publish(self):
+        self.fixture_comment(api_error=True)
+        self.assertNotEqual(self.step("Update preview link").returncode,0)
+        self.assertFalse(any(c[:3]==["api","--silent","-X"] for c in self.comment_calls()))
+
     def test_no_privileged_checkout_or_fork(self) -> None:
         source = WORKFLOW.read_text()
         deploy = source.split("  deploy:", 1)[1]

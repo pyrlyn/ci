@@ -28,7 +28,8 @@ authorization or ownership key. If the already optional read-only
 links. No new GitHub credential is required: without a usable GraphQL response,
 the broker checks up to ten standalone same-repository closing-keyword references
 in the live default-target PR description against public REST issues (not PRs,
-plain mentions, code, or comments). Manual-only links may be unavailable without
+plain mentions, code, or comments; ambiguous mixed code/comment syntax uses
+the PR fallback). Manual-only links may be unavailable without
 GraphQL, in which case the PR number is used. The original hostname is retained
 in a persistent ledger even after a title/issue link edit or reopen. Old
 first-level preview ledger records require explicit reconciliation; this
@@ -139,7 +140,7 @@ temporary project. It checks PR state again before every destructive step.
 Already absent resources are safe on replay; a reopen stops remaining deletion
 and the next eligible build reconciles only known ownership. No automatic
 deletion of product sites/records, no wildcard DNS, no TTL or broad purge.
-Retain the ledger tombstone to preserve hostname and audit ownership. A Pages
+Retain the ledger tombstone to preserve hostname and audit ownership. Avoid concurrent manual provider changes during broker operations. A Pages
 or DNS timeout is reported, not blindly retried. If a pending deployment or
 certificate does not become ready within the workflow budget, no live custom
 link is asserted; inspect the exact ledger/provider state before retrying.

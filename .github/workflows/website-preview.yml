@@ -369,17 +369,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
+          REPO_ID: ${{ github.event.repository.id }}
           ALIAS: ${{ needs.deploy.outputs.alias }}
           URL: ${{ needs.deploy.outputs.url }}
         run: |-
           set -euo pipefail
-          current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
-          [[ "$(jq -r .state <<<"$current")" == open && "$(jq -r .head.sha <<<"$current")" == "$HEAD" ]] || exit 0
-          [[ "$ALIAS" =~ ^https://[a-z0-9-]+\.pyrlyn\.dev$ && "$URL" =~ ^https://[a-z0-9]+\.pyrlyn-pr-r[0-9]+-p[0-9]+\.pages\.dev$ ]] || exit 1
+          [[ "$PR" =~ ^[1-9][0-9]*$ && "$REPO_ID" =~ ^[1-9][0-9]*$ && "$HEAD" =~ ^[a-f0-9]{40}$ && "$GITHUB_REPOSITORY" =~ ^pyrlyn/[a-zA-Z0-9._-]+$ ]] || exit 1
+          [[ "$ALIAS" =~ ^https://([a-z0-9][a-z0-9-]*-pr${PR}-r${REPO_ID})\.preview\.pyrlyn\.dev$ ]] || exit 1
+          [[ ${#BASH_REMATCH[1]} -le 63 ]] || exit 1
+          [[ "$URL" =~ ^https://[a-z0-9]+\.pyrlyn-pr-r${REPO_ID}-p${PR}\.pages\.dev$ ]] || exit 1
+          current_pr() {
+            current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR") || exit 1
+            jq -e --arg head "$HEAD" --arg repo "$GITHUB_REPOSITORY" --argjson pr "$PR" --argjson id "$REPO_ID" '
+              .number == $pr and .state == "open" and .head.sha == $head and
+              .head.repo.id == $id and .base.repo.id == $id and .base.repo.full_name == $repo and
+              .base.repo.private == false and .base.repo.visibility == "public"
+            ' <<<"$current" >/dev/null || { result=$?; [[ "$result" == 1 ]] && exit 0; exit "$result"; }
+          }
+          current_pr
           marker='<!-- pyrlyn-pages-preview -->'
           body=$(printf '%s\nCloudflare Pages preview: %s\n\nCommit: `%s` · [immutable deployment](%s)' "$marker" "$ALIAS" "$HEAD" "$URL")
           existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- pyrlyn-pages-preview -->"))) | .id' )
           existing=${existing%%$'\n'*}
+          [[ -z "$existing" || "$existing" =~ ^[1-9][0-9]*$ ]] || exit 1
+          current_pr
           if [[ -n "$existing" ]]; then
             gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body"
           else
