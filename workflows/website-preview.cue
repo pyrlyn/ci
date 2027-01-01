@@ -261,6 +261,7 @@ workflows: "website-preview": githubactions.#Workflow & {
 					env: {
 						HEAD: "${{ github.event.pull_request.head.sha }}"
 						PR: "${{ github.event.pull_request.number }}"
+						REPO_ID: "${{ github.event.repository.id }}"
 					}
 					run: #"""
 						set -euo pipefail
@@ -273,7 +274,11 @@ workflows: "website-preview": githubactions.#Workflow & {
 						opener = urllib.request.build_opener(NoRedirect())
 						broker = "https://pyrlyn-preview-broker.listepo.workers.dev/v1/preview"
 						api = "https://api.cloudflare.com/client/v4/pages/assets"
-						head, pr = os.environ["HEAD"], int(os.environ["PR"])
+						head, pr, repo_id = os.environ["HEAD"], int(os.environ["PR"]), int(os.environ["REPO_ID"])
+						project = f"pyrlyn-pr-r{repo_id}-p{pr}"
+						def valid_hostname(name):
+						    return (isinstance(name, str) and len(name.split(".")[0]) <= 63
+						            and re.fullmatch(rf"[a-z0-9][a-z0-9-]*-pr{pr}-r{repo_id}\.preview\.pyrlyn\.dev", name))
 						def request(url, token, body=None):
 						    headers = {"Authorization": "Bearer " + token, "Accept": "application/json"}
 						    data = None
@@ -298,7 +303,7 @@ workflows: "website-preview": githubactions.#Workflow & {
 						else:
 						    token = prepared["uploadToken"]
 						    print("::add-mask::" + token, flush=True)
-						    if not re.fullmatch(r"pyrlyn-pr-r[1-9][0-9]*-p[1-9][0-9]*", prepared["project"]):
+						    if prepared["project"] != project or not valid_hostname(prepared.get("hostname")):
 						        raise SystemExit("Invalid preview project")
 						    manifest, files = {}, {}
 						    for path in sorted(pathlib.Path("site").rglob("*")):
@@ -345,8 +350,8 @@ workflows: "website-preview": githubactions.#Workflow & {
 						    else:
 						        raise SystemExit("Preview deployment or TLS pending; no live link asserted")
 						hostname, url = result["hostname"], result["url"]
-						if (result.get("head") != head or not re.fullmatch(r"[a-z0-9-]+\.pyrlyn\.dev", hostname)
-						    or not re.fullmatch(r"https://[a-z0-9]+\.pyrlyn-pr-r[0-9]+-p[0-9]+\.pages\.dev", url)):
+						if (result.get("head") != head or hostname != prepared.get("hostname") or not valid_hostname(hostname)
+						    or not re.fullmatch(r"https://[a-z0-9]+\." + re.escape(project) + r"\.pages\.dev", url)):
 						    raise SystemExit("Unexpected verified preview identity")
 						alias = "https://" + hostname
 						# Only report once the custom HTTPS origin actually serves the expected HTML.
@@ -413,18 +418,31 @@ workflows: "website-preview": githubactions.#Workflow & {
 					GH_TOKEN: "${{ github.token }}"
 					HEAD: "${{ github.event.pull_request.head.sha }}"
 					PR: "${{ github.event.pull_request.number }}"
+					REPO_ID: "${{ github.event.repository.id }}"
 					ALIAS: "${{ needs.deploy.outputs.alias }}"
 					URL: "${{ needs.deploy.outputs.url }}"
 				}
 				run: #"""
 					set -euo pipefail
-					current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
-					[[ "$(jq -r .state <<<"$current")" == open && "$(jq -r .head.sha <<<"$current")" == "$HEAD" ]] || exit 0
-					[[ "$ALIAS" =~ ^https://[a-z0-9-]+\.pyrlyn\.dev$ && "$URL" =~ ^https://[a-z0-9]+\.pyrlyn-pr-r[0-9]+-p[0-9]+\.pages\.dev$ ]] || exit 1
+					[[ "$PR" =~ ^[1-9][0-9]*$ && "$REPO_ID" =~ ^[1-9][0-9]*$ && "$HEAD" =~ ^[a-f0-9]{40}$ && "$GITHUB_REPOSITORY" =~ ^pyrlyn/[a-zA-Z0-9._-]+$ ]] || exit 1
+					[[ "$ALIAS" =~ ^https://([a-z0-9][a-z0-9-]*-pr${PR}-r${REPO_ID})\.preview\.pyrlyn\.dev$ ]] || exit 1
+					[[ ${#BASH_REMATCH[1]} -le 63 ]] || exit 1
+					[[ "$URL" =~ ^https://[a-z0-9]+\.pyrlyn-pr-r${REPO_ID}-p${PR}\.pages\.dev$ ]] || exit 1
+					current_pr() {
+					  current=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR") || exit 1
+					  jq -e --arg head "$HEAD" --arg repo "$GITHUB_REPOSITORY" --argjson pr "$PR" --argjson id "$REPO_ID" '
+					    .number == $pr and .state == "open" and .head.sha == $head and
+					    .head.repo.id == $id and .base.repo.id == $id and .base.repo.full_name == $repo and
+					    .base.repo.private == false and .base.repo.visibility == "public"
+					  ' <<<"$current" >/dev/null || { result=$?; [[ "$result" == 1 ]] && exit 0; exit "$result"; }
+					}
+					current_pr
 					marker='<!-- pyrlyn-pages-preview -->'
 					body=$(printf '%s\nCloudflare Pages preview: %s\n\nCommit: `%s` · [immutable deployment](%s)' "$marker" "$ALIAS" "$HEAD" "$URL")
 					existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- pyrlyn-pages-preview -->"))) | .id' )
 					existing=${existing%%$'\n'*}
+					[[ -z "$existing" || "$existing" =~ ^[1-9][0-9]*$ ]] || exit 1
+					current_pr
 					if [[ -n "$existing" ]]; then
 					  gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body"
 					else

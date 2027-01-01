@@ -4,18 +4,43 @@ const HASH = /^[a-f0-9]{32}$/;
 const RESERVED = new Set(["_worker.js", "_routes.json", "_headers", "_redirects",
   "functions", "wrangler.toml", "wrangler.json", "wrangler.jsonc"]);
 const PROJECT_BRANCH = "preview";
-const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "branch";
+const slug = (s, fallback) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || fallback;
 export class GuardError extends Error {}
 const guard = (ok, message) => { if (!ok) throw new GuardError(message); };
 
-export function identity(repoId, pr, repo, branch) {
+function resourceIdentity(repoId, pr) {
   guard(Number.isSafeInteger(repoId) && repoId > 0 && Number.isSafeInteger(pr) && pr > 0, "Invalid PR identity");
-  guard(typeof branch === "string" && branch.length > 0 && branch.length <= 255 &&
-    /^[a-z0-9._-]+$/i.test(repo), "Invalid repository or branch");
-  const suffix = `-pr${pr}-r${repoId}`;
-  const label = (slug(branch) + "-" + slug(repo)).slice(0, 63 - suffix.length).replace(/-+$/, "") + suffix;
-  guard(/^[a-z0-9][a-z0-9-]{0,62}$/.test(label), "Invalid hostname");
-  return {key: `preview:${repoId}:${pr}`, project: `pyrlyn-pr-r${repoId}-p${pr}`, hostname: `${label}.pyrlyn.dev`};
+  return {key: `preview:${repoId}:${pr}`, project: `pyrlyn-pr-r${repoId}-p${pr}`};
+}
+
+// Only a single DNS label in the fixed preview namespace; IDs must match the owned Pages project.
+export function isPreviewHostname(name, project) {
+  if (typeof name !== "string") return false;
+  const match = /^([a-z0-9][a-z0-9-]*-pr([1-9][0-9]*)-r([1-9][0-9]*))\.preview\.pyrlyn\.dev$/.exec(name);
+  return Boolean(match && match[0] === name && match[1].length <= 63 &&
+    (project === undefined || project === `pyrlyn-pr-r${match[3]}-p${match[2]}`));
+}
+
+export function identity(repoId, pr, repo, title, issueNumber = null) {
+  const ids = resourceIdentity(repoId, pr);
+  guard(typeof title === "string" && title.length > 0 && title.length <= 1024 &&
+    typeof repo === "string" && /^[a-z0-9._-]+$/i.test(repo), "Invalid repository or PR title");
+  guard(issueNumber === null || (Number.isSafeInteger(issueNumber) && issueNumber > 0 && issueNumber <= 2147483647 && issueNumber !== pr), "Invalid linked issue");
+  const suffix = `${issueNumber === null ? "" : "-issue" + issueNumber}-pr${pr}-r${repoId}`;
+  const budget = 63 - suffix.length;
+  const repoLabel = slug(repo, "project").slice(0, Math.min(18, Math.floor(budget / 3))).replace(/-+$/, "");
+  const titleLabel = slug(title, "pr").slice(0, budget - repoLabel.length - 1).replace(/-+$/, "");
+  const hostname = `${titleLabel}-${repoLabel}${suffix}.preview.pyrlyn.dev`;
+  guard(isPreviewHostname(hostname, ids.project), "Invalid hostname");
+  return {...ids, hostname, issueNumber};
+}
+
+function guardLedger(r, ids) {
+  const issue = r.issueNumber ?? null, pr = Number(ids.key.split(":")[2]), repoId = Number(ids.key.split(":")[1]);
+  guard(r.key === ids.key && r.project === ids.project && isPreviewHostname(r.hostname, ids.project) &&
+    (issue === null || (Number.isSafeInteger(issue) && issue > 0 && issue <= 2147483647 && issue !== pr &&
+      r.hostname.endsWith(`-issue${issue}-pr${pr}-r${repoId}.preview.pyrlyn.dev`))),
+    "Legacy or invalid preview identity; manual reconciliation required");
 }
 
 export function manifestEntries(manifest) {
@@ -71,9 +96,10 @@ export class Lifecycle {
     return d;
   }
   async prepare(ctx) {
-    await this.live(ctx);
-    const ids = identity(ctx.repoId, ctx.pr, ctx.repo.split("/")[1], ctx.branch);
+    const pr = await this.live(ctx);
+    const ids = resourceIdentity(ctx.repoId, ctx.pr);
     let r = await this.store.get(ids.key);
+    if (r) guardLedger(r, ids);
     if (r?.state === "deleting") {
       // A reopen interrupted cleanup. Reconcile only the ledger-owned resources;
       // never adopt a replacement or remove anything while the PR is open.
@@ -93,10 +119,13 @@ export class Lifecycle {
       const existing = await this.store.list({prefix: "preview:"});
       guard([...existing.values()].filter(x => x.state !== "deleted").length < 10, "Preview project cap reached");
       // Never adopt a pre-existing resource, even if its deterministic name matches.
-      const hostname = r?.hostname ?? ids.hostname;
+      const named = r ? {hostname:r.hostname, issueNumber:r.issueNumber ?? null} :
+        identity(ctx.repoId, ctx.pr, ctx.repo.split("/")[1], pr.title,
+          await this.github.linkedIssue?.(ctx, pr) ?? null);
+      const {hostname, issueNumber} = named;
       guard(!(await this.provider.getProject(ids.project)) && (await this.provider.dnsByName(hostname)).length === 0,
         "Preview name already occupied; manual review required");
-      r = {...ids, hostname, marker: "pyrlyn-preview:" + this.random(), state: "creating"};
+      r = {...ids, hostname, issueNumber, marker: "pyrlyn-preview:" + this.random(), state: "creating"};
       await this.save(r); // ambiguous create is a manual reconciliation, not a retry/adoption
       await this.live(ctx);
       const created = await this.provider.createProject(r.project, PROJECT_BRANCH);
@@ -136,7 +165,9 @@ export class Lifecycle {
   }
   async finalize(ctx, input) {
     await this.live(ctx);
-    const r = await this.store.get(identity(ctx.repoId, ctx.pr, ctx.repo.split("/")[1], ctx.branch).key);
+    const ids = resourceIdentity(ctx.repoId, ctx.pr);
+    const r = await this.store.get(ids.key);
+    if (r) guardLedger(r, ids);
     guard(r && r.lease === input.lease && r.head === ctx.head && r.run === ctx.run && r.attempt === ctx.attempt,
       "Stale or invalid preview lease");
     const entries = manifestEntries(input.manifest);
@@ -191,7 +222,9 @@ export class Lifecycle {
   }
   async cleanup(ctx) {
     await this.live(ctx, true);
-    const r = await this.store.get(identity(ctx.repoId, ctx.pr, ctx.repo.split("/")[1], ctx.branch).key);
+    const ids = resourceIdentity(ctx.repoId, ctx.pr);
+    const r = await this.store.get(ids.key);
+    if (r) guardLedger(r, ids);
     if (!r || r.state === "deleted") return {status:"absent"};
     // Ambiguous create must be reconciled without guessing ownership.
     guard(["ready", "active", "deleting", "creating-deployment"].includes(r.state) && r.projectId, "Lifecycle requires reconciliation");

@@ -8,7 +8,7 @@ tags:
 # Public website pull request previews
 
 The opt-in reusable `.github/workflows/website-preview.yml` builds a public
-same-repository PR head and publishes a custom hostname under `pyrlyn.dev`.
+same-repository PR head and publishes a custom hostname under `preview.pyrlyn.dev`.
 Updates retain the same URL. Close or merge removes that PR's temporary
 Pages project, domain and DNS record. The existing production website and
 manual [[cloudflare-static]] Worker workflows remain unchanged.
@@ -17,9 +17,26 @@ manual [[cloudflare-static]] Worker workflows remain unchanged.
 
 The temporary Pages project is named `pyrlyn-pr-r<repo-id>-p<pr-number>`.
 Its technical production branch is `preview`, **not a product's production**.
-A stable hostname combines the sanitized branch and repository slug with
-`-pr<number>-r<repo-id>.pyrlyn.dev` (label at most 63 characters). The original
-hostname is retained in a persistent ledger, including after reopen. A new
+A stable hostname combines the sanitized title from the live GitHub PR and
+repository slug with `-pr<number>-r<repo-id>.preview.pyrlyn.dev` (one DNS label,
+at most 63 characters; numeric suffix retained). For a linked same-repository
+issue, include the lowest verified issue number before the immutable PR/repo
+suffix, e.g. `fix-login-rtok-issue123-pr456-r789.preview.pyrlyn.dev`; otherwise
+the PR number is the primary number. This is only a display hint, never an
+authorization or ownership key. If the already optional read-only
+`GITHUB_READ_TOKEN` is configured, GraphQL closing issue references include manual
+links. No new GitHub credential is required: without a usable GraphQL response,
+the broker checks up to ten standalone same-repository closing-keyword references
+in the live default-target PR description against public REST issues (not PRs,
+plain mentions, code, or comments; ambiguous mixed code/comment syntax uses
+the PR fallback). Manual-only links may be unavailable without
+GraphQL, in which case the PR number is used. The original hostname is retained
+in a persistent ledger even after a title/issue link edit or reopen. Old
+first-level preview ledger records require explicit reconciliation; this
+version will not adopt or delete them. The nested CNAME lives in the existing
+`pyrlyn.dev` zone, not an Enterprise-only separately delegated child zone.
+Pages must issue a certificate for the exact nested hostname; do not claim
+HTTPS until the live pilot verifies the TLS connection and expected content. A new
 commit updates the same isolated project's site; it never deletes the good
 deployment before a replacement is ready. The isolated project can be deleted
 on close: Pages does not allow deletion of the latest deployment of a shared
@@ -123,7 +140,7 @@ temporary project. It checks PR state again before every destructive step.
 Already absent resources are safe on replay; a reopen stops remaining deletion
 and the next eligible build reconciles only known ownership. No automatic
 deletion of product sites/records, no wildcard DNS, no TTL or broad purge.
-Retain the ledger tombstone to preserve hostname and audit ownership. A Pages
+Retain the ledger tombstone to preserve hostname and audit ownership. Avoid concurrent manual provider changes during broker operations. A Pages
 or DNS timeout is reported, not blindly retried. If a pending deployment or
 certificate does not become ready within the workflow budget, no live custom
 link is asserted; inspect the exact ledger/provider state before retrying.

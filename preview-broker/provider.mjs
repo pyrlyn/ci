@@ -1,4 +1,4 @@
-import {GuardError} from "./lifecycle.mjs";
+import {GuardError, isPreviewHostname} from "./lifecycle.mjs";
 const API = "https://api.cloudflare.com/client/v4";
 const guard = (ok, msg) => { if (!ok) throw new GuardError(msg); };
 const encode = encodeURIComponent;
@@ -39,11 +39,11 @@ export class Provider {
     return this.p(n,"/deployments","POST",form);
   }
   getDeployment(n,id){return this.p(n,"/deployments/"+encode(id));}
-  getDomain(n,d){return this.p(n,"/domains/"+encode(d),"GET",undefined,true);}
-  createDomain(n,d){return this.p(n,"/domains","POST",{name:d});}
-  deleteDomain(n,d){return this.p(n,"/domains/"+encode(d),"DELETE",undefined,true);}
+  getDomain(n,d){guard(isPreviewHostname(d,n),"Invalid preview domain");return this.p(n,"/domains/"+encode(d),"GET",undefined,true);}
+  createDomain(n,d){guard(isPreviewHostname(d,n),"Invalid preview domain");return this.p(n,"/domains","POST",{name:d});}
+  deleteDomain(n,d){guard(isPreviewHostname(d,n),"Invalid preview domain");return this.p(n,"/domains/"+encode(d),"DELETE",undefined,true);}
   deleteProject(n){return this.p(n,"","DELETE",undefined,true);}
-  dnsByName(name){return this.request(this.dns+"?name="+encode(name)+"&per_page=100",this.dnsToken);}
-  createDns(name,content,comment){guard(/^[a-z0-9-]+\.pyrlyn\.dev$/.test(name)&&/^pyrlyn-pr-r[1-9][0-9]*-p[1-9][0-9]*\.pages\.dev$/.test(content)&&comment.startsWith("pyrlyn-preview:"),"Invalid preview DNS identity");return this.request(this.dns,this.dnsToken,"POST",{type:"CNAME",name,content,comment,proxied:true,ttl:1});}
+  dnsByName(name){guard(isPreviewHostname(name),"Invalid preview hostname");return this.request(this.dns+"?name="+encode(name)+"&per_page=100",this.dnsToken);}
+  createDns(name,content,comment){guard(typeof content==="string"&&content.endsWith(".pages.dev")&&isPreviewHostname(name,content.slice(0,-".pages.dev".length))&&comment.startsWith("pyrlyn-preview:"),"Invalid preview DNS identity");return this.request(this.dns,this.dnsToken,"POST",{type:"CNAME",name,content,comment,proxied:true,ttl:1});}
   deleteDns(id){return this.request(this.dns+"/"+encode(id),this.dnsToken,"DELETE",undefined,true);}
 }

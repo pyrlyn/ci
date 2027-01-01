@@ -1,5 +1,6 @@
 import {Lifecycle, GuardError} from "./lifecycle.mjs";
 import {Provider} from "./provider.mjs";
+import {resolveLinkedIssue} from "./issue-number.mjs";
 const ISSUER = "https://token.actions.githubusercontent.com";
 const AUDIENCE = "https://pyrlyn-preview-broker.listepo.workers.dev";
 const guard = (ok, message) => { if (!ok) throw new GuardError(message); };
@@ -97,7 +98,7 @@ export class PreviewLedger {
         if(this.env.GITHUB_READ_TOKEN) headers.Authorization="Bearer "+this.env.GITHUB_READ_TOKEN;
         const r=await fetch("https://api.github.com/repos/"+repo+"/pulls/"+pr,{headers,redirect:"error",signal:AbortSignal.timeout(12000)});
         guard(r.ok,"GitHub PR lookup failed");return r.json();
-      }};
+      },linkedIssue:(ctx,pr)=>resolveLinkedIssue(ctx,pr,this.env.GITHUB_READ_TOKEN)};
       const lifecycle=new Lifecycle(this.state.storage,new Provider(this.env),github);
       let value;
       if(body.operation==="prepare") value=await lifecycle.prepare(ctx);

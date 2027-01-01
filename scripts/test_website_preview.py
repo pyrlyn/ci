@@ -159,8 +159,10 @@ class PreviewTest(unittest.TestCase):
         (site / "link").symlink_to(site / "index.html")
         self.assertNotEqual(self.step("Validate static-only assets").returncode, 0)
 
-    def fixture_broker(self, *, wrong_head=False, wrong_html=False, invalid_asset=False):
-        self.env.update(HEAD="b"*40, PR="7",
+    def fixture_broker(self, *, wrong_head=False, wrong_html=False, invalid_asset=False, wrong_alias="", wrong_project=False, wrong_final_alias="", alias="test-pr7-r42.preview.pyrlyn.dev"):
+        self.env.update(HEAD="b"*40, PR="7", REPO_ID="42",
+                        FIXTURE_ALIAS=alias, FIXTURE_WRONG_ALIAS=wrong_alias, FIXTURE_WRONG_PROJECT=str(int(wrong_project)),
+                        FIXTURE_WRONG_FINAL_ALIAS=wrong_final_alias,
                         ACTIONS_ID_TOKEN_REQUEST_URL="https://fixture-idp.invalid/token?api-version=1",
                         ACTIONS_ID_TOKEN_REQUEST_TOKEN="fixture-request",
                         FIXTURE_WRONG_HEAD=str(int(wrong_head)),
@@ -185,10 +187,10 @@ class Opener:
             assert body['pr']==7 and body['head']=='b'*40
             op=body['operation']
             if op=='prepare':
-                result={'project':'pyrlyn-pr-r42-p7','hostname':'test-pr7-r42.pyrlyn.dev','lease':'fixture-lease','uploadToken':'fixture-upload'}
+                result={'project':('pyrlyn-pr-r43-p7' if os.environ['FIXTURE_WRONG_PROJECT']=='1' else 'pyrlyn-pr-r42-p7'),'hostname':os.environ['FIXTURE_WRONG_ALIAS'] or os.environ['FIXTURE_ALIAS'],'lease':'fixture-lease','uploadToken':'fixture-upload'}
             elif op=='finalize':
                 assert body['lease']=='fixture-lease' and '/index.html' in body['manifest']
-                result={'status':'active','hostname':'test-pr7-r42.pyrlyn.dev','url':'https://abcd.pyrlyn-pr-r42-p7.pages.dev','head':('c' if os.environ['FIXTURE_WRONG_HEAD']=='1' else 'b')*40}
+                result={'status':'active','hostname':os.environ['FIXTURE_WRONG_FINAL_ALIAS'] or os.environ['FIXTURE_ALIAS'],'url':'https://abcd.pyrlyn-pr-r42-p7.pages.dev','head':('c' if os.environ['FIXTURE_WRONG_HEAD']=='1' else 'b')*40}
             elif op=='cleanup':
                 result={'status':'deleted'}
             else: raise AssertionError(op)
@@ -202,7 +204,7 @@ class Opener:
             elif url.endswith('/upsert-hashes'):
                 result={'success':True}
             else: raise AssertionError(url)
-        elif url=='https://test-pr7-r42.pyrlyn.dev/':
+        elif url=='https://'+os.environ['FIXTURE_ALIAS']+'/':
             response=io.BytesIO(b'wrong' if os.environ['FIXTURE_WRONG_HTML']=='1' else b'fixture')
             response.status=200
             return response
@@ -217,11 +219,18 @@ urllib.request.build_opener=lambda *args:Opener()
         self.fixture_broker()
         result=self.step("Upload and publish via trusted broker")
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn("alias=https://test-pr7-r42.pyrlyn.dev",(self.root / "out").read_text())
+        self.assertIn("alias=https://test-pr7-r42.preview.pyrlyn.dev",(self.root / "out").read_text())
         calls=(self.root / "calls").read_text()
         self.assertIn("check-missing",calls)
         self.assertIn("upsert-hashes",calls)
         self.assertIn("finalize",calls)
+
+    def test_actual_generated_broker_accepts_linked_issue_alias(self):
+        alias="test-issue123-pr7-r42.preview.pyrlyn.dev"
+        self.fixture_broker(alias=alias)
+        result=self.step("Upload and publish via trusted broker")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("alias=https://"+alias,(self.root / "out").read_text())
 
     def test_actual_generated_cleanup_no_asset_upload(self):
         self.fixture_broker()
@@ -246,6 +255,137 @@ urllib.request.build_opener=lambda *args:Opener()
         self.fixture_broker(wrong_html=True)
         self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode,0)
         self.assertFalse((self.root / "out").exists())
+
+    def test_generated_uploader_rejects_first_level_alias_before_upload(self):
+        self.fixture_broker(wrong_alias="test-pr7-r42.pyrlyn.dev")
+        self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode, 0)
+        self.assertNotIn("/pages/assets", (self.root / "calls").read_text())
+
+    def test_generated_uploader_rejects_wrong_project_before_upload(self):
+        self.fixture_broker(wrong_project=True)
+        self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode, 0)
+        self.assertNotIn("/pages/assets", (self.root / "calls").read_text())
+
+    def test_generated_uploader_rejects_changed_alias_after_finalize(self):
+        self.fixture_broker(wrong_final_alias="different-pr7-r42.preview.pyrlyn.dev")
+        self.assertNotEqual(self.step("Upload and publish via trusted broker").returncode, 0)
+        self.assertFalse((self.root / "out").exists())
+
+    def fixture_comment(self, *, alias="https://test-pr7-r42.preview.pyrlyn.dev",
+                        url="https://abcd.pyrlyn-pr-r42-p7.pages.dev", current=None,
+                        later=None, comments=None, api_error=False):
+        pr = {"number": 7, "state": "open",
+              "head": {"sha": "b"*40, "repo": {"id": 42}},
+              "base": {"repo": {"id": 42, "full_name": "pyrlyn/test",
+                                "private": False, "visibility": "public"}}}
+        tools = self.root / "comment-bin"
+        tools.mkdir(exist_ok=True)
+        gh = tools / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import json,os,subprocess,sys
+from pathlib import Path
+args=sys.argv[1:]
+assert args[0]=='api'
+log=Path(os.environ['FIXTURE_COMMENT_CALLS'])
+prior=[json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+with log.open('a') as f: print(json.dumps(args),file=f)
+if args==['api','repos/pyrlyn/test/pulls/7']:
+    if os.environ['FIXTURE_COMMENT_API_ERROR']=='1': sys.exit(3)
+    later=any(x==args for x in prior)
+    print(os.environ['FIXTURE_COMMENT_LATER' if later else 'FIXTURE_COMMENT_CURRENT'])
+elif args[:3]==['api','--paginate','repos/pyrlyn/test/issues/7/comments?per_page=100']:
+    assert args[3]=='--jq'
+    subprocess.run(['jq','-r',args[4]],input=os.environ['FIXTURE_COMMENT_LIST'],text=True,check=True)
+elif args[:3]==['api','--silent','-X']:
+    assert args[3] in ('POST','PATCH')
+    assert args[5]=='-f' and args[6].startswith('body=<!-- pyrlyn-pages-preview -->')
+else:
+    raise AssertionError(args)
+""")
+        gh.chmod(0o755)
+        calls = self.root / "comment-calls"
+        if calls.exists():
+            calls.unlink()
+        self.env.update(PATH=str(tools)+os.pathsep+self.env["PATH"],
+                        HEAD="b"*40, PR="7", REPO_ID="42", ALIAS=alias, URL=url,
+                        GH_TOKEN="fixture-comment-token",
+                        FIXTURE_COMMENT_CALLS=str(calls),
+                        FIXTURE_COMMENT_CURRENT=json.dumps(current if current is not None else pr),
+                        FIXTURE_COMMENT_LATER=json.dumps(later if later is not None else pr),
+                        FIXTURE_COMMENT_LIST=json.dumps(comments or []),
+                        FIXTURE_COMMENT_API_ERROR=str(int(api_error)))
+        return pr
+
+    def comment_calls(self):
+        path = self.root / "comment-calls"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_generated_comment_posts_exact_nested_preview(self):
+        self.fixture_comment()
+        result=self.step("Update preview link")
+        self.assertEqual(result.returncode,0,result.stderr)
+        calls=self.comment_calls()
+        self.assertEqual(sum(c==["api","repos/pyrlyn/test/pulls/7"] for c in calls),2)
+        writes=[c for c in calls if c[:3]==["api","--silent","-X"]]
+        self.assertEqual(len(writes),1)
+        self.assertEqual(writes[0][3:6],["POST","repos/pyrlyn/test/issues/7/comments","-f"])
+        self.assertIn("https://test-pr7-r42.preview.pyrlyn.dev",writes[0][6])
+        self.assertIn("https://abcd.pyrlyn-pr-r42-p7.pages.dev",writes[0][6])
+        self.assertIn("b"*40,writes[0][6])
+
+    def test_generated_comment_patches_only_bot_marker_with_linked_issue_alias(self):
+        self.fixture_comment(alias="https://fix-test-issue123-pr7-r42.preview.pyrlyn.dev",comments=[
+            {"id":1,"user":{"login":"other"},"body":"<!-- pyrlyn-pages-preview -->\nforeign"},
+            {"id":2,"user":{"login":"github-actions[bot]"},"body":"unrelated"},
+            {"id":3,"user":{"login":"github-actions[bot]"},"body":"<!-- pyrlyn-pages-preview -->\nold"},
+        ])
+        result=self.step("Update preview link")
+        self.assertEqual(result.returncode,0,result.stderr)
+        writes=[c for c in self.comment_calls() if c[:3]==["api","--silent","-X"]]
+        self.assertEqual(len(writes),1)
+        self.assertEqual(writes[0][3:6],["PATCH","repos/pyrlyn/test/issues/comments/3","-f"])
+        self.assertIn("https://fix-test-issue123-pr7-r42.preview.pyrlyn.dev",writes[0][6])
+
+    def test_generated_comment_rejects_foreign_legacy_and_wrong_identity_urls(self):
+        good="https://test-pr7-r42.preview.pyrlyn.dev"
+        immutable="https://abcd.pyrlyn-pr-r42-p7.pages.dev"
+        for alias,url in [
+            ("https://test-pr7-r42.pyrlyn.dev",immutable),
+            ("https://preview.pyrlyn.dev",immutable),
+            ("https://a.test-pr7-r42.preview.pyrlyn.dev",immutable),
+            ("https://test-pr7-r43.preview.pyrlyn.dev",immutable),
+            ("https://test-pr8-r42.preview.pyrlyn.dev",immutable),
+            ("https://"+"x"*64+"-pr7-r42.preview.pyrlyn.dev",immutable),
+            (good+"/path",immutable), (good+".evil",immutable), ("http"+good[5:],immutable),
+            (good,"https://abcd.pyrlyn-pr-r43-p7.pages.dev"),
+            (good,"https://abcd.pyrlyn-pr-r42-p8.pages.dev"),
+            (good,immutable+"/path"),
+        ]:
+            with self.subTest(alias=alias,url=url):
+                self.fixture_comment(alias=alias,url=url)
+                result=self.step("Update preview link")
+                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(self.comment_calls(),[])
+
+    def test_generated_comment_never_writes_stale_closed_or_wrong_repo(self):
+        pr=self.fixture_comment()
+        for current,later in [
+            ({**pr,"state":"closed"},pr),
+            ({**pr,"head":{**pr["head"],"sha":"c"*40}},pr),
+            ({**pr,"head":{**pr["head"],"repo":{"id":43}}},pr),
+            ({**pr,"base":{"repo":{**pr["base"]["repo"],"visibility":"private"}}},pr),
+            (pr,{**pr,"head":{**pr["head"],"sha":"c"*40}}),
+        ]:
+            with self.subTest(current=current,later=later):
+                self.fixture_comment(current=current,later=later)
+                result=self.step("Update preview link")
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertFalse(any(c[:3]==["api","--silent","-X"] for c in self.comment_calls()))
+
+    def test_generated_comment_api_failure_does_not_publish(self):
+        self.fixture_comment(api_error=True)
+        self.assertNotEqual(self.step("Update preview link").returncode,0)
+        self.assertFalse(any(c[:3]==["api","--silent","-X"] for c in self.comment_calls()))
 
     def test_no_privileged_checkout_or_fork(self) -> None:
         source = WORKFLOW.read_text()
