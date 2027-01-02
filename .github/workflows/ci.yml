@@ -24,6 +24,8 @@ jobs:
           version: "2026.12.15"
       - name: Vet and check
         run: mise run check
+      - name: Real disposable Maven signature verification
+        run: python3 -B scripts/maven_verifier/gpg_roundtrip.py
   manual-result:
     name: manual result
     needs:

@@ -1,0 +1,2 @@
+# Preserve the exact reviewed Maven public key bytes on all checkouts.
+scripts/maven_verifier/maven-signing-key.asc -text
