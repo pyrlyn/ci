@@ -27,7 +27,7 @@ HEX_SHA256 = re.compile(r"[0-9a-f]{64}")
 MAX_PUBLIC_KEY = 64 * 1024
 MAX_SIGNATURE = 64 * 1024
 MAX_PAYLOAD = 64 * 1024 * 1024
-HASH_ALGORITHMS = {"8", "9", "10"}  # SHA-256, SHA-384 and SHA-512
+HASH_ALGORITHMS = frozenset({"8", "9", "10"})  # SHA-256, SHA-384 and SHA-512
 ALLOWED_STATUS = {"NEWSIG", "KEY_CONSIDERED", "SIG_ID", "GOODSIG", "VALIDSIG",
                   "TRUST_UNDEFINED", "TRUST_MARGINAL", "TRUST_FULLY", "TRUST_ULTIMATE"}
 
@@ -116,6 +116,30 @@ def parse_status(data, now, policy):
             "hash_algorithm": valid[8], "signature_class": valid[9], "created": created, "expires": expires}
 
 
+def validate_evidence(evidence, policy, *, expected_payload_sha256, expected_signature_sha256, now=None):
+    """Validate transported evidence shape and hash bindings, not cryptography.
+
+    Callers additionally bind this evidence to the exact authenticated workflow
+    receipt and artifact set. This method cannot make a fabricated receipt true.
+    """
+    now = int(time.time()) if now is None else now
+    require(isinstance(expected_payload_sha256, str) and HEX_SHA256.fullmatch(expected_payload_sha256) and
+            isinstance(expected_signature_sha256, str) and HEX_SHA256.fullmatch(expected_signature_sha256),
+            "invalid expected signature evidence digest")
+    require(isinstance(evidence, dict) and set(evidence) == {
+        "payload_sha256", "signature_sha256", "signer_fingerprint", "primary_fingerprint",
+        "hash_algorithm", "signature_class", "created", "expires"
+    } and evidence["payload_sha256"] == expected_payload_sha256 and
+            evidence["signature_sha256"] == expected_signature_sha256 and
+            evidence["signer_fingerprint"] == policy.fingerprint and
+            evidence["primary_fingerprint"] == policy.fingerprint and
+            isinstance(evidence["hash_algorithm"], str) and evidence["hash_algorithm"] in HASH_ALGORITHMS and
+            evidence["signature_class"] == "00" and type(evidence["created"]) is int and
+            type(evidence["expires"]) is int and policy.created <= evidence["created"] <= now and
+            (evidence["expires"] == 0 or evidence["expires"] > now),
+            "invalid pinned detached signature evidence")
+
+
 def gpg_env(home):
     # Use only executable/system path data, never ambient GNUPGHOME, agents,
     # GPG options, secret-related variables or provider credentials.
@@ -188,4 +212,7 @@ class PinnedGpg:
         result = parse_status(status, self.now, self.policy)
         require(digest(payload) == expected_payload_sha256 and digest(signature) == expected_signature_sha256,
                 "signed bytes changed during verification")
-        return {"payload_sha256": expected_payload_sha256, "signature_sha256": expected_signature_sha256, **result}
+        evidence = {"payload_sha256": expected_payload_sha256, "signature_sha256": expected_signature_sha256, **result}
+        validate_evidence(evidence, self.policy, expected_payload_sha256=expected_payload_sha256,
+                          expected_signature_sha256=expected_signature_sha256, now=self.now)
+        return evidence

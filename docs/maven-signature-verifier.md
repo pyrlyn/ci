@@ -44,7 +44,7 @@ rotation; a changed key or signer needs independently reviewed policy and
 artifact evidence.
 
 The module provides a project-owned `KeyPolicy`, `MAVEN_OWNER_KEY`,
-`PinnedGpg`, `digest` and `VerificationError`. The caller supplies a fresh,
+`PinnedGpg`, `digest`, `validate_evidence` and `VerificationError`. The caller supplies a fresh,
 empty, private temporary GnuPG home. Only the reviewed public-key bytes are
 copied to that home, validated, and dearmored into an isolated keyring. No
 ambient keyring, configuration, agent/network discovery, keyserver, automatic
@@ -78,6 +78,8 @@ fingerprints, hash algorithm, class and signature timestamps, not raw signature,
 payload or GnuPG output. The consumer must constrain paths to its trusted
 artifact root, reject unsafe parents/extra artifacts, and bind evidence to the
 exact independently verified manifest, producer source and workflow run/attempt.
+The shared `validate_evidence` checks transported receipt fields and hash/policy
+bindings, not cryptography; it cannot establish authenticity for a fabricated receipt.
 This helper does not establish source-to-binary provenance, provider
 VALIDATED state, public publication authorization or an atomic lock against
 other modifications.

@@ -83,6 +83,20 @@ class SignatureTests(unittest.TestCase):
             with self.assertRaises(signatures.VerificationError):
                 signatures.parse_status(value, NOW, POLICY)
 
+    def test_transported_evidence_cannot_change_signer_digest_or_policy(self):
+        evidence = {"payload_sha256": "a" * 64, "signature_sha256": "b" * 64,
+                    **signatures.parse_status(status(), NOW, POLICY)}
+        signatures.validate_evidence(evidence, POLICY, expected_payload_sha256="a" * 64,
+                                     expected_signature_sha256="b" * 64, now=NOW)
+        for key, value in (("signer_fingerprint", "0" * 40), ("primary_fingerprint", "0" * 40),
+                           ("payload_sha256", "c" * 64), ("signature_sha256", "c" * 64),
+                           ("hash_algorithm", "2"), ("hash_algorithm", []), ("signature_class", "01"),
+                           ("expires", NOW), ("created", NOW + 1), ("raw", "not allowed")):
+            with self.subTest(key=key), self.assertRaises(signatures.VerificationError):
+                signatures.validate_evidence({**evidence, key: value}, POLICY,
+                                             expected_payload_sha256="a" * 64,
+                                             expected_signature_sha256="b" * 64, now=NOW)
+
     def test_strict_single_detached_armor(self):
         sample = b"-----BEGIN PGP SIGNATURE-----\n\nZml4dHVyZQ==\n-----END PGP SIGNATURE-----\n"
         signatures.check_signature_armor(sample)
