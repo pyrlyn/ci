@@ -104,3 +104,9 @@ Path: [`scripts/`](../scripts).
 
 Every file in [`.github/workflows/`](../.github/workflows) is output. They carry a "generated, do
 not edit" header; change the CUE in `workflows/` and run `mise run gen` instead. See [[Build]].
+
+## Maven signature verification helper
+
+The source-pinned, credential-free OpenPGP boundary lives in
+[[maven-signature-verifier]]. Product repositories retain their own Maven
+coordinates, release orchestration, stage/download and consumer receipts.

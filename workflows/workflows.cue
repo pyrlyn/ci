@@ -26,6 +26,7 @@ workflows: ci: githubactions.#Workflow & {
 		steps: [
 			for s in _setUp {s},
 			{name: "Vet and check", run: "mise run check"},
+			{name: "Real disposable Maven signature verification", run: "python3 -B scripts/maven_verifier/gpg_roundtrip.py"},
 		]
 	}
 	jobs: "manual-result": {
