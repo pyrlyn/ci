@@ -72,7 +72,14 @@ with TemporaryDirectory() as home:
 ```
 
 Both inputs must be regular non-symlink files, bounded, and byte-exact against
-the caller's expected SHA-256 before and after verification. The returned
+the caller's expected SHA-256. The helper opens checked regular descriptors
+(no-follow where supported), copies and hashes at most the payload/signature
+limits into a fresh private per-verification directory under the isolated GPG
+home, and checks those exact copied bytes. Armor, packet and signature
+verification read only these private snapshots, not the mutable source paths.
+The snapshot hashes are rechecked and the directory is cleaned after verification.
+Original source paths are rechecked too as a non-atomic later-use check; this
+does not guarantee their bytes stay unchanged for subsequent consumers. The returned
 evidence contains only the payload/signature SHA-256, exact primary/signer
 fingerprints, hash algorithm, class and signature timestamps, not raw signature,
 payload or GnuPG output. The consumer must constrain paths to its trusted
@@ -89,7 +96,10 @@ other modifications.
 `mise run check` runs offline contract tests, including inspection of the
 actual pinned public key. The central ordinary CI check also runs the actual
 disposable GnuPG Ed25519 roundtrip: expected signature accepted, wrong signer,
-changed payload, and multiple signatures rejected. It uses only temporary
+changed payload, and multiple signatures rejected. A deterministic offline regression swaps and
+restores original paths between precheck and mocked GPG reads, requires the
+verified snapshot bytes to remain unchanged, and checks bounded growth rejection
+and cleanup. The real roundtrip uses only temporary
 synthetic keys and does not access production signing material or stage a
 deployment. If that real test is unavailable, CI is not green; parser tests and
 public-key inspection are not positive cryptographic signature proof.

@@ -4,8 +4,10 @@ Synthetic status/receipt data exercises rejection only; it does not prove
 a cryptographic signature. Real ephemeral GPG roundtrip is a separate CI test.
 """
 import pathlib
+import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from maven_verifier import pinned_gpg as signatures
 
@@ -55,11 +57,83 @@ class SignatureTests(unittest.TestCase):
                 with self.assertRaisesRegex(signatures.VerificationError, "digest/size/type"):
                     verifier.verify(payload, signature, expected_payload_sha256=expected_payload,
                                     expected_signature_sha256=expected_sig)
+            with self.assertRaisesRegex(signatures.VerificationError, "unsafe"):
+                verifier.verify(root / "home" / ".." / "payload", signature,
+                                expected_payload_sha256=signatures.digest(payload),
+                                expected_signature_sha256=signatures.digest(signature))
             alias = root / "alias"
             alias.symlink_to(payload)
             with self.assertRaisesRegex(signatures.VerificationError, "digest/size/type"):
                 verifier.verify(alias, signature, expected_payload_sha256=signatures.digest(payload),
                                 expected_signature_sha256=signatures.digest(signature))
+
+    def test_verification_reads_checked_snapshots_even_if_originals_swap_and_revert(self):
+        # A deterministic TOCTOU adversary: the original bytes change after
+        # precheck and are restored after the mocked GPG read. The old
+        # original-path verifier saw the replacement but reported old hashes.
+        with tempfile.TemporaryDirectory(prefix="ci-pgp-race-") as directory:
+            root = pathlib.Path(directory)
+            home = root / "home"
+            home.mkdir(mode=0o700)
+            verifier = signatures.PinnedGpg(home, POLICY, now=NOW)
+            payload, asc = root / "payload", root / "signature.asc"
+            source_bytes = b"reviewed payload"
+            signature_bytes = b"-----BEGIN PGP SIGNATURE-----\n\nZml4dHVyZQ==\n-----END PGP SIGNATURE-----\n"
+            payload.write_bytes(source_bytes)
+            asc.write_bytes(signature_bytes)
+            expected_payload, expected_asc = signatures.digest(payload), signatures.digest(asc)
+            observed = []
+
+            def swap_on_packet_check(path):
+                payload.write_bytes(b"substitution payload")
+                asc.write_bytes(b"substitution signature")
+                # This synthetic adapter records bytes presented to the GPG
+                # read, then restores original files before postcheck.
+                observed.append((path, path.read_bytes()))
+                return ["signature packet"]
+
+            def read_and_restore(*args):
+                sig_path, payload_path = pathlib.Path(args[-2]), pathlib.Path(args[-1])
+                observed.extend(((sig_path, sig_path.read_bytes()), (payload_path, payload_path.read_bytes())))
+                payload.write_bytes(source_bytes)
+                asc.write_bytes(signature_bytes)
+                return status()
+
+            with patch.object(verifier, "packet_types", side_effect=swap_on_packet_check), \
+                    patch.object(verifier, "run", side_effect=read_and_restore):
+                evidence = verifier.verify(payload, asc, expected_payload_sha256=expected_payload,
+                                           expected_signature_sha256=expected_asc)
+            self.assertEqual([value for _, value in observed], [signature_bytes, signature_bytes, source_bytes])
+            for path, _ in observed:
+                self.assertNotIn(path, {payload, asc})
+                self.assertEqual(path.parent.parent, home)
+                self.assertFalse(path.parent.exists(), "private signature snapshots must be cleaned")
+            self.assertEqual(evidence["payload_sha256"], expected_payload)
+            self.assertEqual(evidence["signature_sha256"], expected_asc)
+            self.assertEqual(payload.read_bytes(), source_bytes)
+            self.assertEqual(asc.read_bytes(), signature_bytes)
+
+    def test_growth_after_fstat_is_bounded_and_rejected(self):
+        with tempfile.TemporaryDirectory(prefix="ci-pgp-growth-") as directory:
+            root = pathlib.Path(directory)
+            source = root / "source"
+            source.write_bytes(b"1234")
+            original_read = os.read
+            changed = False
+
+            def grow_after_first_read(fd, count):
+                nonlocal changed
+                data = original_read(fd, count)
+                if not changed:
+                    changed = True
+                    with source.open("ab") as stream:
+                        stream.write(b"5")
+                return data
+
+            with patch.object(signatures.os, "read", side_effect=grow_after_first_read), \
+                    self.assertRaisesRegex(signatures.VerificationError, "digest/size/type"):
+                signatures.bounded_digest(source, 4, root / "copy")
+            self.assertTrue(changed)
 
     def test_status_exact_pinned_signer(self):
         result = signatures.parse_status(status(), NOW, POLICY)

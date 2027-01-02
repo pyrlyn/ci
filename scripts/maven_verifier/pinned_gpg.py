@@ -10,7 +10,9 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
+import tempfile
 import time
 
 
@@ -58,6 +60,64 @@ MAVEN_OWNER_KEY = KeyPolicy(
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def bounded_digest(path, limit, destination=None):
+    """Hash bytes from a checked regular descriptor; optionally snapshot them.
+
+    The caller owns the artifact root and must constrain parent paths. Final
+    symlinks and descriptor/initial path identity mismatches are refused before
+    reading. A size-limited stream is hashed even if the file grows after fstat.
+    """
+    require(isinstance(path, pathlib.Path) and ".." not in path.parts,
+            "unsafe detached verification input path")
+    fd = None
+    try:
+        initial = path.lstat()
+        require(stat.S_ISREG(initial.st_mode) and 0 < initial.st_size <= limit,
+                "detached verification input digest/size/type mismatch")
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        opened = os.fstat(fd)
+        current = path.lstat()
+        require(stat.S_ISREG(opened.st_mode) and stat.S_ISREG(current.st_mode) and
+                0 < opened.st_size <= limit and
+                (opened.st_dev, opened.st_ino) == (initial.st_dev, initial.st_ino) == (current.st_dev, current.st_ino),
+                "detached verification input digest/size/type mismatch")
+        hasher = hashlib.sha256()
+        count = 0
+        # Only a fresh private destination may be created. After copying,
+        # subprocesses read the snapshot, never the original pathname.
+        if destination is not None:
+            output_fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                                getattr(os, "O_BINARY", 0), 0o600)
+        else:
+            output_fd = None
+        try:
+            while count <= limit:
+                chunk = os.read(fd, min(64 * 1024, limit + 1 - count))
+                if not chunk:
+                    break
+                count += len(chunk)
+                require(count <= limit, "detached verification input digest/size/type mismatch")
+                hasher.update(chunk)
+                if output_fd is not None:
+                    # os.write may accept fewer bytes than requested.
+                    remaining = memoryview(chunk)
+                    while remaining:
+                        written = os.write(output_fd, remaining)
+                        require(written > 0, "detached verification snapshot write failed")
+                        remaining = remaining[written:]
+        finally:
+            if output_fd is not None:
+                os.close(output_fd)
+        require(count > 0 and count == opened.st_size, "detached verification input digest/size/type mismatch")
+        return hasher.hexdigest()
+    except OSError:
+        raise VerificationError("detached verification input unavailable") from None
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 
 def decimal(value):
@@ -198,20 +258,34 @@ class PinnedGpg:
         return re.findall(r"(?m)^:([^:\n]+):", self.run("--list-packets", str(file)))
 
     def verify(self, payload, signature, *, expected_payload_sha256, expected_signature_sha256):
-        # Check the exact input bytes against independently reviewed digests,
-        # not the consumer cache or an untrusted signature statement.
-        for path, expected, limit in ((payload, expected_payload_sha256, MAX_PAYLOAD),
-                                      (signature, expected_signature_sha256, MAX_SIGNATURE)):
-            require(isinstance(expected, str) and HEX_SHA256.fullmatch(expected) and
-                    path.is_file() and not path.is_symlink() and 0 < path.stat().st_size <= limit and
-                    digest(path) == expected, "detached verification input digest/size/type mismatch")
-        check_signature_armor(signature.read_bytes())
-        require(self.packet_types(signature) == ["signature packet"], "detached signature packet count/type mismatch")
-        status = self.run("--keyring", str(self.keyring), "--trust-model", "always", "--status-fd", "1",
-                          "--verify", str(signature), str(payload))
-        result = parse_status(status, self.now, self.policy)
-        require(digest(payload) == expected_payload_sha256 and digest(signature) == expected_signature_sha256,
-                "signed bytes changed during verification")
+        # Hash the actual copied bytes, not just the mutable source paths.
+        for expected in (expected_payload_sha256, expected_signature_sha256):
+            require(isinstance(expected, str) and HEX_SHA256.fullmatch(expected),
+                    "detached verification input digest/size/type mismatch")
+        require(self.home.is_dir() and not self.home.is_symlink() and
+                (os.name != "posix" or stat.S_IMODE(self.home.stat().st_mode) & 0o077 == 0),
+                "isolated GPG home is no longer private")
+        with tempfile.TemporaryDirectory(prefix="verify-", dir=self.home) as directory:
+            private = pathlib.Path(directory)
+            if os.name == "posix":
+                private.chmod(0o700)
+            payload_copy, signature_copy = private / "payload", private / "signature.asc"
+            require(bounded_digest(payload, MAX_PAYLOAD, payload_copy) == expected_payload_sha256 and
+                    bounded_digest(signature, MAX_SIGNATURE, signature_copy) == expected_signature_sha256,
+                    "detached verification input digest/size/type mismatch")
+            check_signature_armor(signature_copy.read_bytes())
+            require(self.packet_types(signature_copy) == ["signature packet"], "detached signature packet count/type mismatch")
+            status = self.run("--keyring", str(self.keyring), "--trust-model", "always", "--status-fd", "1",
+                              "--verify", str(signature_copy), str(payload_copy))
+            result = parse_status(status, self.now, self.policy)
+            require(bounded_digest(payload_copy, MAX_PAYLOAD) == expected_payload_sha256 and
+                    bounded_digest(signature_copy, MAX_SIGNATURE) == expected_signature_sha256,
+                    "private signature verification snapshot changed")
+            # Originals may be used later by the caller. Re-check their bytes
+            # through regular descriptors as a non-atomic later-use check.
+            require(bounded_digest(payload, MAX_PAYLOAD) == expected_payload_sha256 and
+                    bounded_digest(signature, MAX_SIGNATURE) == expected_signature_sha256,
+                    "signed source bytes changed during verification")
         evidence = {"payload_sha256": expected_payload_sha256, "signature_sha256": expected_signature_sha256, **result}
         validate_evidence(evidence, self.policy, expected_payload_sha256=expected_payload_sha256,
                           expected_signature_sha256=expected_signature_sha256, now=self.now)
